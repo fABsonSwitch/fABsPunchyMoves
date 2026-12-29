@@ -120,6 +120,60 @@ void overlays() {
     CHECK(squeeze.quads[5].x0>squeeze.quads[6].x0);
     CHECK(!compose(red,{0,0,std::numeric_limits<float>::quiet_NaN()},64).size);
 }
+void expressions() {
+    CHECK(cue("SPYGLASS",true,false,false,true)==Cue::ScopeRight);
+    CHECK(cue("SPYGLASS",true,false,true,false)==Cue::ScopeLeft);
+    CHECK(cue("SPYGLASS",false,false,false,false)==Cue::None);
+    CHECK(cue("CROSSBOW",false,true,false,true)==Cue::Happy);
+    CHECK(cue("CROSSBOW",true,false,false,false)==Cue::Loading);
+    CHECK(cue("CROSSBOW",false,true,false,false)==Cue::Aim);
+    CHECK(cue("CROSSBOW",false,false,false,false)==Cue::None);
+    CHECK(cue("BOW",true,false,true,false)==Cue::Aim);
+    CHECK(cue("BOW",false,false,false,false)==Cue::None);
+    CHECK(cue("SWORD",false,false,false,true)==Cue::Happy);
+    for (auto pattern:{".RR..RR.","..R..R..",".RP..PR.",".WR..RW."}) {
+        auto layout=*detect(hood(pattern));
+        for (auto height:{32,64}) {
+            for (auto which:{Cue::Aim,Cue::ScopeLeft,Cue::ScopeRight}) {
+                auto action=sample(72,12,400,0,0,12,false,which);
+                auto eye=which==Cue::ScopeLeft?0:1;
+                CHECK(action.line==eye);
+                CHECK(near(action.wide,which==Cue::Aim?0.f:.35f));
+                CHECK(near(action.lid,which==Cue::Aim?.2f:0.f));
+                auto mesh=compose(layout,action,height);
+                auto e=layout.pair.eyes[eye];
+                unsigned lines=0;
+                for (unsigned i=0;i<mesh.size;++i) {
+                    auto& q=mesh.quads[i];
+                    if (!near(q.z,-4.026f)) continue;
+                    ++lines;
+                    CHECK(near(q.x0,float(e.x-4)) && near(q.x1,float(e.x+e.width-4)));
+                    CHECK(near(q.y0,-3.5f) && near(q.y1,-3.f));
+                    CHECK(near(q.v,12.5f/float(height)));
+                    CHECK(near(q.u,(8.5f+float(layout.solid?e.x:e.pupilX))/64.f));
+                }
+                CHECK(lines==1);
+                auto hurt=sample(72,12,400,0,0,6,false,which);
+                CHECK(hurt.line<0 && hurt.press && !hurt.smile);
+            }
+            auto happy=sample(72,12,0,0,0,12,false,Cue::Happy);
+            auto mesh=compose(layout,happy,height);
+            CHECK(happy.line<0 && near(happy.smile,1.f) && mesh.size==2);
+            for (unsigned i=0;i<mesh.size;++i) {
+                CHECK(near(mesh.quads[i].y0,-3.5f) && near(mesh.quads[i].y1,-3.f));
+                CHECK(near(mesh.quads[i].v,11.5f/float(height)));
+            }
+            auto load=sample(72,12,0,0,0,12,false,Cue::Loading);
+            CHECK(load.line<0 && near(load.lower,.3f) && near(load.lid,.35f));
+            auto narrow=compose(layout,load,height);
+            CHECK(narrow.size==2 && near(narrow.quads[0].y1,-3.5f));
+        }
+    }
+    for (int i=0;i<4000;++i) {
+        auto aim=sample(72,float(i)/4.f,500,0,0,12,false,Cue::Aim);
+        CHECK(near(aim.lid,.2f) && near(aim.x,0.f) && aim.line==1);
+    }
+}
 void movement() {
     auto injury=sample(72,12.f,400,25,0,1,true);
     CHECK(injury.blank && !injury.press && near(injury.wide,1) && near(injury.lid,0));
@@ -185,6 +239,7 @@ void transforms() {
 int main() {
     matches();
     overlays();
+    expressions();
     movement();
     transforms();
     std::cout<<checks<<" face geometry checks over 4000 sampled quarter-ticks passed\n";

@@ -67,13 +67,13 @@ int main(int argc,char** argv) {
                 auto a=equipped.pose(bundle,hand,1.f),b=plain.pose(bundle,empty,1.f);
                 if (t==11) assert(!equipped.state().held.empty());
                 if (t>=16 && t<23) {
-                    assert(!equipped.state().emote.empty());
+                    assert(!equipped.state().emote.empty() && equipped.emotePlaying());
                     assert(a.authored==b.authored && a.value==b.value);
                     assert(equipped.state().held.empty());
                     ++matched;
                 }
                 if (t==26) {
-                    assert(equipped.state().emote.empty() && !equipped.state().held.empty());
+                    assert(!equipped.emotePlaying() && equipped.state().emote.empty() && !equipped.state().held.empty());
                     ++restored;
                 }
             }

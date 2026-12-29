@@ -61,19 +61,42 @@ inline std::optional<Layout> detect(Grid const& grid) {
     }
     return found;
 }
+// The supplied catalog has no named face overrides. Expressions uses
+// Happy for an active emote. The spyglass follows the actual use arm,
+// whereas the bow and charged crossbow follow the dominant arm.
+enum class Cue { None, Happy, Aim, ScopeRight, ScopeLeft, Loading };
+inline Cue cue(std::string_view group,bool usingItem,bool charged,bool left,bool playing) {
+    if (group=="SPYGLASS" && usingItem) return left?Cue::ScopeLeft:Cue::ScopeRight;
+    if (playing) return Cue::Happy;
+    if (group=="CROSSBOW" && usingItem && !charged) return Cue::Loading;
+    if ((group=="BOW" && usingItem) || (group=="CROSSBOW" && charged)) return Cue::Aim;
+    return Cue::None;
+}
 struct Signal {
     float lid{},wide{},x{},y{};
     bool press{},blank{};
+    float lower{},smile{};
+    int line{-1};
 };
-inline Signal sample(std::uint32_t actor,float age,float still,float pitch,float yaw,float hurt,bool behind) {
+inline Signal sample(std::uint32_t actor,float age,float still,float pitch,float yaw,float hurt,bool behind,
+                     Cue gesture=Cue::None) {
     auto unit=[](float v){return std::clamp(v,0.f,1.f);};
     bool startled=hurt>=0 && hurt<12;
-    auto natural=idle(actor,age,{},startled?0.f:1.f);
+    if (startled) gesture=Cue::None;
+    bool scope=gesture==Cue::ScopeRight || gesture==Cue::ScopeLeft;
+    bool aim=gesture==Cue::Aim;
+    bool happy=gesture==Cue::Happy;
+    bool loading=gesture==Cue::Loading;
+    float pace=startled || scope || aim?0.f:happy?.8f:1.f;
+    auto natural=idle(actor,age,{},pace);
     float up=unit(-pitch/45.f),down=unit(pitch/35.f);
-    float glance=still>=40 && !startled?natural.strength:0;
+    float glance=still>=40 && !startled && gesture==Cue::None?natural.strength:0;
     Signal r;
-    r.lid=std::max(.45f*down,.3f*glance)*(1.f-up);
-    r.wide=.9f*up;
+    if (aim || scope) r.line=gesture==Cue::ScopeLeft?0:1;
+    r.lower=aim?.15f:loading?.3f:0.f;
+    r.smile=happy?1.f:0.f;
+    r.lid=std::max({.45f*down,.3f*glance,aim?.2f:loading?.35f:0.f})*(1.f-up);
+    r.wide=std::max(.9f*up,scope?.35f:0.f);
     r.x=-.55f*std::clamp(yaw/45.f,-1.f,1.f)+(glance>0?.45f*natural.horizontal:0);
     r.y=-.45f*up+.3f*down+.12f*glance;
     if (startled && hurt<4) {
@@ -101,7 +124,8 @@ struct Geometry {
 inline Geometry compose(Layout const& layout,Signal s,int skinHeight) {
     Geometry mesh{};
     if ((skinHeight!=64 && skinHeight!=32) || !std::isfinite(s.x) || !std::isfinite(s.y) ||
-        !std::isfinite(s.lid) || !std::isfinite(s.wide)) return mesh;
+        !std::isfinite(s.lid) || !std::isfinite(s.wide) || !std::isfinite(s.lower) ||
+        !std::isfinite(s.smile)) return mesh;
     auto settle=[](float a) { return std::abs(a)<.15f?0.f:a; };
     auto snap=[](float a) { return std::floor(2*a+.5f)*.5f; };
     for (size_t id=0;id<2;++id) {
@@ -121,6 +145,13 @@ inline Geometry compose(Layout const& layout,Signal s,int skinHeight) {
                          layout.solid?eye.x:eye.pupilX,eye.y,skinHeight);
                 y+=.5f;
             }
+            continue;
+        }
+        if (s.line==int(id)) {
+            // LINE fills one row of the double-resolution eye grid.
+            cover(top,bottom,.02f);
+            float y=top+.5f*float(eye.height);
+            mesh.add(left,y,right,y+.5f,.026f,layout.solid?eye.x:eye.pupilX,eye.y,skinHeight);
             continue;
         }
         float dx=layout.solid?settle(std::clamp(s.x,-.5f,.5f)):
@@ -146,8 +177,15 @@ inline Geometry compose(Layout const& layout,Signal s,int skinHeight) {
         float height=bottom-top;
         float amount=std::clamp(s.lid,0.f,1.f)*height;
         float closed=std::min(height,snap(amount));
-        if (closed>height-.01f && amount<height-.01f) closed=std::max(0.f,closed-.5f);
+        float lower=std::max(0.f,s.lower*float(eye.height)+s.smile*.5f);
+        float raised=std::clamp(snap(lower),0.f,std::max(0.f,height-closed));
+        // Keep a half texel open if only rounding would shut the eye.
+        if (closed+raised>height-.01f && amount+lower<height-.01f) {
+            if (raised>=.5f) raised-=.5f;
+            else closed=std::max(0.f,closed-.5f);
+        }
         if (closed>.01f) cover(top,top+closed,.02f);
+        if (raised>.01f) cover(bottom-raised,bottom,.02f);
     }
     return mesh;
 }

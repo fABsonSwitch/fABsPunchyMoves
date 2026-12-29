@@ -200,7 +200,6 @@ void advance(LocalPlayer& player) {
     }
     auto s=capture(player,*pack);
     s.foreign=!usable;
-    face::publish(slot,player,s);
     if (slot==0 && usable && controllers[slot].advances(*pack,s)) s.emote=emotes::take();
     camera::publish(slot,player,s,preview.value_or(cfg->camera),mode,focus || preview.has_value());
     auto& c=controllers[slot];
@@ -228,6 +227,7 @@ void advance(LocalPlayer& player) {
     } else {
         if (frames[slot].exchange(nullptr)) c.reset();
     }
+    face::publish(slot,player,s,usable && c.emotePlaying());
     views.publish(slot,{s.actor,s.tick,mode,cfg->enabled,usable,present,false});
 #ifdef PUNCHY_MOVES_TRACE
     if (slot==0 && (s.tick%50==0 || !s.emote.empty() || (s.tick%6==0 && !c.state().emote.empty()))) {

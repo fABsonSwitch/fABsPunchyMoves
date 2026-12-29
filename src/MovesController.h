@@ -300,6 +300,7 @@ class Controller {
     }
 public:
     void reset() { *this=Controller{}; }
+    bool emotePlaying() const noexcept { return items.greetings.emotePlaying(); }
     ControllerState const& state() const noexcept { return status; }
     // An input event belongs to a simulation step. A repeated render or
     // duplicate player callback within the current tick cannot consume it.
