@@ -49,7 +49,7 @@ namespace {
 int main() {
     using namespace punchy_moves::editor;
     size_t cases{},labels{};
-    Shortcuts keys{{"Camera editor",'L'},{"Shoulder camera",'M'},{"Free camera",'0'},{"Emote wheel",'U'},
+    Shortcuts keys{{"Camera editor",0x2d},{"Shoulder camera",0x24},{"Free camera",'0'},{"Emote wheel",'U'},
         {"Hello",0},{"Hello with both arms",0},{"Static",0},{"Shuuba Dance",0}};
     panel.build({},keys);
     for (auto width:{404,480,640,720,900})

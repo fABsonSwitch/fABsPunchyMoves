@@ -63,9 +63,9 @@ struct Ground {
     std::array<double,4> weights{1.,0.,0.,0.};
     Clip const* run{};
     double runTime{};
-    bool running{};
+    bool running{},nextRunRight{true};
 
-    Pose tick(Rules const& r,Sample const& s,ControllerState& state,bool grounded,bool crawl,bool first) {
+    Pose tick(Rules const& r,Sample const& s,ControllerState& state,bool grounded,bool crawl,bool first,bool startAllowed) {
         double speed=std::hypot(s.forward,s.right);
         bool crouching=grounded && s.crouch;
         bool sprinting=grounded && !crouching && s.sprint && s.forward>.05*speed;
@@ -130,8 +130,14 @@ struct Ground {
         }
         if (!grounded || crouching) run=nullptr;
         else if (sprinting!=running && !first) {
-            run=sprinting ? resolve(r.b,state.phase<.5?"run_start_right":"run_start_left") :
-                           r.clip("run_stop",moving?"to_walk":"to_idle");
+            run=nullptr;
+            if (!sprinting) run=r.clip("run_stop",moving?"to_walk":"to_idle");
+            else if (startAllowed) {
+                // The next foot changes only when a run entry actually starts.
+                run=resolve(r.b,"run_start",nextRunRight?Hand::Right:Hand::Left);
+                if (!run) run=resolve(r.b,"run_start",nextRunRight?Hand::Left:Hand::Right);
+                if (run) nextRunRight=!nextRunRight;
+            }
             runTime=0.;
         }
         running=sprinting;
@@ -263,7 +269,8 @@ struct MotionDriver {
         }
         time+=dt;
         state.transition={};
-        auto p=ground.tick(r,s,state,mode==Mode::Ground,mode==Mode::Crawl,first);
+        auto p=ground.tick(r,s,state,mode==Mode::Ground,mode==Mode::Crawl,first,
+                           old==Mode::Ground && !jump && !land);
         double horizontal=std::hypot(s.forward,s.right);
         double speed=std::hypot(horizontal,s.vertical);
         glide.tick(r,s,mode==Mode::Glide,horizontal);
@@ -314,7 +321,10 @@ struct MotionDriver {
             deepest=std::max(deepest,s.fallDistance);
             fastest=std::max(fastest,-s.vertical);
             state.descent=std::max(deepest,s.vertical<0.?s.projectedFall:0.);
-            bool falling=state.descent>=r.number("falling","trigger_distance",5.);
+            bool dry=!s.dive.inWater && !s.dive.inLava && !s.underwater;
+            bool falling=dry && (state.fall>0. || (s.vertical<-.05 &&
+                state.descent>std::max(5.,r.number("falling","trigger_distance",5.))));
+            if (!dry) state.fall=0.;
             if (falling) {
                 jump=nullptr;
                 bool free=state.descent>=r.number("falling","free_fall_distance",7.) ||

@@ -126,6 +126,26 @@ static void geometry() {
     CHECK(close(o.at(.5f).fov,80));
     CHECK(close(o.travel(.5f),.55f));
     CHECK(!o.hide(.7f,.6f));
+    // The default rear view clears the center between 350 and 400 ms.
+    d::Transition t{};
+    t.requested=true;
+    t.active=true;
+    t.target=d::base(cam::Settings{});
+    for (int i=1;i<=18;++i) {
+        t.amount=float(i)/18.f;
+        auto lens=t.lens(70.f);
+        d::Output frame{lens,lens,1.f,1.f,t.moving()};
+        CHECK(frame.hide(1.f,.6f)==(i<=7));
+        frame.moving=false;
+        CHECK(!frame.hide(1.f,.6f));
+    }
+    d::Output side{{0,0,0,70},{.42f,0,.71f,70},1.f,1.f,true};
+    CHECK(!side.hide(1.f,.6f));
+    side.current.x=.1f;
+    CHECK(side.hide(1.f,.6f));
+    side.current.x=0.f;
+    side.current.depth=1.f;
+    CHECK(!side.hide(1.f,.6f));
     o.moving=false;o.fraction=0;
     CHECK(o.hide(1,.6f));
     cam::Settings settings;

@@ -131,6 +131,9 @@ void keyInput(ll::event::KeyInputEvent& e) {
     }
     if (!down ||
         !acceptKeys || !cfg->enabled || editor::visible() || emotes::visible()) return;
+    // F7 opens Epic Fight's TPS Setup. Its Home shortcut belongs to that
+    // modal even when this listener runs before the TPS listener.
+    if (camera::foreignEditor()) return;
     if (code==VK_F5) {
         if (!repeated) camera::vanillaPerspective(0);
         return;
@@ -171,7 +174,8 @@ void advance(LocalPlayer& player) {
     IClientInstance& client=player.mClient;
     bool usable=cfg->enabled && player.hasRuntimeID() && player.isAlive() && !player.isSpectator()
         && (mode==ModeSignal::Build || mode==ModeSignal::Absent);
-    bool focus=usable && client.getMouseGrabbed() && client.isInGameInputEnabled();
+    bool focus=usable && client.getMouseGrabbed() && client.isInGameInputEnabled() &&
+               (slot!=0 || !camera::foreignEditor());
     std::optional<camera::Settings> preview;
     if (slot==0) {
         fullKeyboard=focus && cfg->hasLookKey() && keyboardLook(client.getOptions());

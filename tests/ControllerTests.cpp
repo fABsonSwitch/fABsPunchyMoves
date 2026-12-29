@@ -52,11 +52,20 @@ int main() {
     CHECK(st.steps==2);
     s.sprint=true;
     step();
-    CHECK(st.transition.starts_with("run_start_"));
+    CHECK(st.transition=="run_start_right");
     CHECK(st.motion==Motion::Sprinting && std::abs(st.phase-.0625-.05*1.5833334)<1.e-6);
     step(24);
     CHECK(st.sprint>.99);
     s.sprint=false; step(); CHECK(st.transition=="stop_running");
+    // Back-to-back starts can hit the same walk phase. A resumed sprint on
+    // landing must neither overlay a start nor consume the next foot.
+    s.forward=0.; step(24);
+    s.sprint=true; s.forward=.215; step(); CHECK(st.transition=="run_start_left");
+    s.grounded=false; s.vertical=.32; step(3);
+    s.grounded=true; s.vertical=0.; step(18); CHECK(st.transition.empty());
+    s.sprint=false; s.forward=0.; step(24);
+    s.sprint=true; s.forward=.215; step(); CHECK(st.transition=="run_start_right");
+    s.sprint=false; step();
     s.crouch=true; double phase=st.phase;
     step(); CHECK(std::abs(st.crouch-.4)<1.e-6);
     CHECK(std::abs(st.phase-phase-.0375)<1.e-6);
@@ -71,7 +80,10 @@ int main() {
     start();
     s.grounded=false; s.vertical=.35; step(5); CHECK(st.locomotion=="jumping");
     s.grounded=true; s.vertical=0; step(); CHECK(st.transition=="jump-landing");
-    s.grounded=false; s.vertical=-.4; s.fallDistance=5; step(); CHECK(st.locomotion=="legacy_review_falling");
+    s.grounded=false; s.vertical=-.4; s.fallDistance=5; step(); CHECK(st.fall==0.);
+    s.projectedFall=5.25; s.vertical=-.05; step(); CHECK(st.fall==0.);
+    s.vertical=-.4; step(); CHECK(st.locomotion=="legacy_review_falling");
+    s.projectedFall=4.75; step(); CHECK(st.locomotion=="legacy_review_falling");
     s.vertical=-.73; step(); CHECK(st.locomotion=="free_fall");
     s.vertical=-.9; s.projectedFall=13; step(10); CHECK(st.transition=="fall_effect");
     s.grounded=true; s.vertical=s.projectedFall=s.fallDistance=0; step();

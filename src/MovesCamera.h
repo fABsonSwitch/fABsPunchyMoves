@@ -16,6 +16,7 @@ struct Settings {
     bool ladderBodyLock{true};
 };
 
+bool foreignEditor() noexcept;
 bool install();
 bool uninstall();
 void profiles(Bundle const& bundle);

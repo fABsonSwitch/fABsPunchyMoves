@@ -49,7 +49,7 @@ struct MoveInputComponent {
 namespace SharedTypes::v1_26_20 {enum class MaterialType {Air,Water,Lava,Solid};}
 using Mat=SharedTypes::v1_26_20::MaterialType;
 enum class ShapeType {Collision};
-enum class HitResultType {Tile,None};
+enum class HitResultType {Tile,NoHit};
 struct BlockPos {int x{},y{},z{};};
 struct AABB {
     Vec3 min,max;
@@ -69,12 +69,15 @@ struct BlockSource {
     Block floor{{Mat::Solid,false,true},"minecraft:stone"};
     Block air{{Mat::Air,false,false},"minecraft:air"};
     struct Hit {
-        HitResultType mType=HitResultType::None;
+        HitResultType mType=HitResultType::NoHit;
+        Vec3 mPos{};
         bool mIsHitLiquid{};
         Vec3 mLiquidPos{0.f,3.f+8.f/9.f,0.f};
         BlockPos mLiquid{0,3,0};
     };
     bool loaded=true,blocked=false,pool=false;
+    float projectedY=2.f;
+    mutable unsigned rays{};
     int getMinHeight()const{return -64;}
     int getMaxHeight()const{return 320;}
     bool hasChunksAt(BlockPos,int,bool)const{return loaded;}
@@ -83,8 +86,18 @@ struct BlockSource {
         if (blocked) shapes.push_back(swept);
     }
     template<class Test>
-    Hit clip(Vec3,Vec3 to,bool,ShapeType,int,bool,bool,LocalPlayer*,Test,bool)const{
+    Hit clip(Vec3 from,Vec3 to,bool liquid,ShapeType,int limit,bool,bool,LocalPlayer*,Test,bool stopLiquid)const{
         Hit hit;
+        if (!liquid) {
+            ++rays;
+            assert(!stopLiquid && loaded && limit>=64 && from.x==to.x && from.z==to.z);
+            assert(std::abs((from.y-to.y)-64.f)<1.e-5f);
+            if (projectedY>=to.y && projectedY<=from.y) {
+                hit.mType=HitResultType::Tile;
+                hit.mPos.y=projectedY;
+            }
+            return hit;
+        }
         hit.mIsHitLiquid=to.y<=hit.mLiquidPos.y;
         return hit;
     }
@@ -210,6 +223,16 @@ int main(){
     move=next();
     assert(move.dive.jump && move.dive.sneak && move.dive.clear && move.dive.water>6.);
     p.context.raw.buttons.reset();
+    assert(move.projectedFall==8.);
+    p.world.projectedY=4.375f; assert(next().projectedFall==5.625);
+    p.world.projectedY=-100.f; assert(next().projectedFall==64.);
+    p.world.projectedY=2.f;
+    auto rays=p.world.rays;
+    p.velocity.y=.2f; assert(next().projectedFall==0.);
+    p.velocity.y=-.62f; p.world.loaded=false; assert(next().projectedFall==0.);
+    p.world.loaded=true; p.ground=true; assert(next().projectedFall==0.);
+    p.ground=false; p.glide=true; assert(next().projectedFall==0.);
+    p.glide=false; assert(p.world.rays==rays);
     p.world.blocked=true;assert(!next().dive.clear);
     p.world.blocked=false;p.world.loaded=false;assert(!next().dive.clear);
     p.world.loaded=true;p.world.water.depth=1;assert(!next().dive.clear);

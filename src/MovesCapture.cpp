@@ -112,6 +112,18 @@ void captureEntry(::LocalPlayer& player,Sample& s) {
     auto at=cell(int(std::floor(feet.x)),int(std::floor(feet.y+.01)),int(std::floor(feet.z)));
     in.inLava=at.kind==Cell::Lava;
     if (in.inLava) return;
+    // The Java fall layer looks straight down from the feet, ignoring fluids.
+    // Keep the ray on the local loaded column. The dive sweep remains separate.
+    if (v.y<0.f && !s.swimming && !s.underwater &&
+        region.hasChunksAt({int(std::floor(feet.x)),int(std::floor(feet.y)),int(std::floor(feet.z))},0,false)) {
+        ::Vec3 from{center.x,bounds.min.y-.001f,center.z},to=from;
+        to.y-=64.f;
+        auto hit=region.clip(from,to,false,::ShapeType::Collision,65,false,false,&player,
+            [](::BlockSource const&,::Block const&,bool) { return true; },false);
+        if (hit.mType==HitResultType::Tile && std::isfinite(hit.mPos.y))
+            s.projectedFall=std::clamp(feet.y-double(hit.mPos.y),0.,64.);
+        else if (hit.mType==HitResultType::NoHit) s.projectedFall=64.;
+    }
     dive::below(in,feet,cell);
     if (v.y>=0 || in.lava>=0 || (in.water<0 && at.kind!=Cell::Water)) return;
     float half=(bounds.max.x-bounds.min.x)*.5f-.001f;

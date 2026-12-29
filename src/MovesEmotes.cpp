@@ -65,6 +65,9 @@ std::string fit(Canvas& c,std::string value,int width,bool ellipsis) {
 
 std::string keyName(int key) {
     if (!key) return "Unbound";
+    if (key==0x24) return "Home";
+    if (key==0x2d) return "Insert";
+    if (key>=0x60 && key<=0x69) return "Numpad "+std::to_string(key-0x60);
     if ((key>='A' && key<='Z') || (key>='0' && key<='9')) return std::string(1,char(key));
     if (key>=0x70 && key<=0x87) return "F"+std::to_string(key-0x6f);
 #ifndef MOVES_EMOTE_TEST

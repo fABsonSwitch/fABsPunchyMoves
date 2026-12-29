@@ -21,7 +21,7 @@ struct Record {
 static unsigned checks{};
 #define CHECK(a) do { ++checks; if (!(a)) { std::cerr<<"failure "<<__LINE__<<" "<<#a<<"\n"; return 1; } } while(false)
 int main() {
-    Shortcuts bindings{{"Shoulder camera",'M'},{"Camera editor",'L'},{"Free camera",'0'},{"Emote wheel",'U'},
+    Shortcuts bindings{{"Shoulder camera",0x24},{"Camera editor",0x2d},{"Free camera",'0'},{"Emote wheel",'U'},
                        {"Hello",0},{"Hello with both arms",0},{"Static",0},{"Shuuba Dance",0}};
     auto open=[&](Settings const& settings=Settings{}) {
         panel.build(settings,bindings); panel.layout(640,350,.5f);
@@ -32,23 +32,23 @@ int main() {
         panel.pointer(float(r.x+5),float(r.y+5),button,false);
     };
     CHECK(!visible() && !preview() && !take());
-    CHECK(!key('P',true,'L') && !key(0x77,true,'L'));
-    CHECK(!key('L',true,'L'));
+    CHECK(!key('P',true,0x2d) && !key(0x77,true,0x2d));
+    CHECK(!key(0x2d,true,0x2d));
     request(); CHECK(requested.load());
     open();
     auto const& a=panel.a;
     CHECK(a.l==40 && a.t==28 && a.r==600 && a.b==322 && a.split==178 && a.cx==190 && a.cw==398);
     CHECK(visible() && preview()->enabled && preview()->horizontal==1.17f);
-    CHECK(key('L',true,'L') && !panel.close);
-    CHECK(key('L',false,'L') && !panel.close);
+    CHECK(key(0x2d,true,0x2d) && !panel.close);
+    CHECK(key(0x2d,false,0x2d) && !panel.close);
     CHECK(key(0x77,true,0x77) && !panel.close);
     CHECK(key('P',true,'P') && !panel.close);
     foreground=false;
-    CHECK(!preview() && !key(27,true,'L') && !panel.close);
+    CHECK(!preview() && !key(27,true,0x2d) && !panel.close);
     foreground=true;
-    CHECK(key('L',true,'L') && panel.close);
+    CHECK(key(0x2d,true,0x2d) && panel.close);
     finish(true); CHECK(!visible() && take().has_value() && !take());
-    CHECK(!key('L',false,'L'));
+    CHECK(!key(0x2d,false,0x2d));
     open();
     Record initial; panel.draw(initial);
     CHECK(initial.has("Custom Camera") && initial.has("1.17") && initial.has("-0.11") && initial.has("2.50") && initial.has("70"));
@@ -91,7 +91,7 @@ int main() {
     CHECK(panel.start()==0); panel.pointer(float(bar.x),0,1,false); CHECK(!panel.scrolling);
     click(a.nav(2)); CHECK(panel.page==Page::Shortcuts && panel.maximum()==0);
     Record keys; panel.draw(keys);
-    CHECK(keys.has("Unbound") && keys.has("L") && keys.has("0") && keys.has("M") && keys.has("U"));
+    CHECK(keys.has("Unbound") && keys.has("Insert") && keys.has("0") && keys.has("Home") && keys.has("U"));
     CHECK(keys.has("F8 opens ModMenuBE.") && keys.has("Find Controls under Punchy Moves."));
     CHECK(!keys.has("Replay tutorial") && !keys.has("Open Minecraft key binds"));
     click(a.reset()); for (auto& f:features) CHECK(preview().value().*f.value);
@@ -99,16 +99,16 @@ int main() {
     open(); click(a.enabled()); reset(); CHECK(!preview() && panel.discard); finish(true); CHECK(!take() && commands==2);
     open(); click(a.enabled()); finish(false); CHECK(!take() && !visible());
     open();
-    CHECK(key(40,true,'L') && panel.focus.control==Control::Enabled);
-    CHECK(key(40,true,'L') && panel.focus.control==Control::Slider);
-    CHECK(key(39,true,'L') && std::abs(preview()->horizontal-1.18f)<.0001f);
-    for (int i=0;i<7;++i) key(40,true,'L');
+    CHECK(key(40,true,0x2d) && panel.focus.control==Control::Enabled);
+    CHECK(key(40,true,0x2d) && panel.focus.control==Control::Slider);
+    CHECK(key(39,true,0x2d) && std::abs(preview()->horizontal-1.18f)<.0001f);
+    for (int i=0;i<7;++i) key(40,true,0x2d);
     CHECK(panel.focus.number==5 && panel.start()==2);
-    key(37,true,'L'); CHECK(preview()->rotationPitch<0);
-    key(9,true,'L'); CHECK(panel.page==Page::Features);
-    key(34,true,'L'); CHECK(panel.start()==4);
-    key(40,true,'L'); key(13,true,'L'); CHECK(!preview()->mapCamera);
-    key(27,true,'L'); CHECK(panel.close); finish(true);
+    key(37,true,0x2d); CHECK(preview()->rotationPitch<0);
+    key(9,true,0x2d); CHECK(panel.page==Page::Features);
+    key(34,true,0x2d); CHECK(panel.start()==4);
+    key(40,true,0x2d); key(13,true,0x2d); CHECK(!preview()->mapCamera);
+    key(27,true,0x2d); CHECK(panel.close); finish(true);
     CHECK(!take()->mapCamera && !take());
     Settings invalid;
     invalid.horizontal=std::numeric_limits<float>::quiet_NaN();

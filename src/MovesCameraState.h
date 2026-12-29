@@ -226,8 +226,14 @@ struct Output {
     bool hide(float alpha,float width) const {
         auto l=at(alpha);
         auto f=travel(alpha);
-        return (moving && l.depth<.58f) ||
-            ((moving || f<1.f) && glm::length(V(l.x,l.y,l.depth))*f<std::max(width,.001f)*.75f);
+        float w=std::max(width,.001f);
+        float distance=glm::length(V(l.x,l.y,l.depth))*f;
+        // AvatarCameraVisibility fades the centered avatar between .75 and
+        // 2.5 body widths. This pass has a binary mask, so keep the center
+        // clear through the first half of that interval during a transition.
+        bool centered=std::max(std::abs(l.x),std::abs(l.y))*f<w*.5f;
+        return (moving && (l.depth<.58f || (centered && distance<w*(.75f+2.5f)*.5f))) ||
+            ((moving || f<1.f) && distance<w*.75f);
     }
 };
 struct State {

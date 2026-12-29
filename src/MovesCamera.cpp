@@ -83,7 +83,7 @@ std::atomic<unsigned> inFlight{};
 std::atomic<bool> enabled{};
 bool positionHook{},viewHook{},fovHook{},inputHook{};
 Profiles library;
-thread_local bool sampling{},aligning{};
+thread_local bool sampling{},aligning{},probingPivot{};
 struct Guard {
     Guard() { ++inFlight; }
     ~Guard() { --inFlight; }
@@ -97,14 +97,19 @@ struct Scope {
 V vec(::Vec3 a) { return {a.x,a.y,a.z}; }
 ::Vec3 native(V v) { return {v.x,v.y,v.z}; }
 std::uintptr_t token(::Actor const& actor) { return reinterpret_cast<std::uintptr_t>(&actor); }
-bool foreign() {
-    // Combat can start between a client tick and the next rendered frame.
+// Combat owns body and camera. A build-mode TPS offset owns only the
+// camera and can change between the player tick and the render hooks.
+constexpr std::uint32_t shoulder=1u, setup=2u, combat=4u;
+std::uint32_t authority(unsigned slot,std::uint64_t actor) noexcept {
     HMODULE module{};
-    if (!GetModuleHandleExW(0,L"fABsEpicFight.dll",&module)) return false;
+    if (!GetModuleHandleExW(0,L"fABsEpicFight.dll",&module)) return 0;
+    using CameraQuery=std::uint32_t (*)(std::uint32_t,std::uint64_t);
     auto mode=std::bit_cast<int (*)()>(GetProcAddress(module,"EpicFight_InCombatV1"));
-    bool owns=!mode || mode()!=0;
+    auto query=std::bit_cast<CameraQuery>(GetProcAddress(module,"EpicFight_CameraV1"));
+    auto flags=query?query(slot,actor):0u;
+    if (!mode || mode()!=0 || flags>3u) flags|=combat;
     FreeLibrary(module);
-    return owns;
+    return flags;
 }
 bool local(::LocalPlayer const& p) {
     auto& c=p.mClient;
@@ -122,7 +127,8 @@ std::shared_ptr<Frame> find(::Actor const* actor) {
             int(actor->getDimensionId())!=frame->dimension || !actor->hasRuntimeID() ||
             std::uint64_t(actor->getRuntimeID().rawID)!=frame->actor) return {};
         auto& p=static_cast<::LocalPlayer const&>(*actor);
-        if (!local(p) || p.mClient.getOptions().getPlayerViewPerspective()!=1 || foreign()) return {};
+        if (!local(p) || p.mClient.getOptions().getPlayerViewPerspective()!=1 ||
+            authority(frame->slot,frame->actor)) return {};
         return frame;
     }
     return {};
@@ -352,21 +358,34 @@ bool removeHooks() {
 }
 } // namespace
 
+// Only the current thread's raw camera sample requests an unshifted eye.
+extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_CameraProbeV1() noexcept {
+    return probingPivot?1u:0u;
+}
+bool foreignEditor() noexcept {
+    return (authority(0,0)&setup)!=0;
+}
+
 void publish(unsigned slot,::LocalPlayer& player,Sample const& sample,
              Settings const& settings,ModeSignal epic,bool activeWorld) {
     if (slot>=slots) return;
     std::lock_guard lock(control);
     auto old=frames[slot].exchange(nullptr);
     auto& s=states[slot];
+    auto owner=authority(slot,sample.actor);
     if (!enabled || !activeWorld || !sample.actor || sample.foreign || sample.spectator ||
         slot!=unsigned(player.getClientSubId()) ||
         epic==ModeSignal::Combat || epic==ModeSignal::Unknown || !local(player) ||
         std::uint64_t(player.getRuntimeID().rawID)!=sample.actor ||
-        int(player.mTickCount)!=sample.tick || int(player.getDimensionId())!=sample.dimension || foreign()) {
+        int(player.mTickCount)!=sample.tick || int(player.getDimensionId())!=sample.dimension ||
+        (owner&(combat|setup))) {
         s.suspend();
         return;
     }
     s.bind(sample,token(player));
+    // Keep a fresh standby frame for the exit tick in either hook order.
+    // Home and F5 still control the player's preference outside TPS Setup.
+    if (owner&shoulder) s.stopOrbit(false);
     // A catch-up tick or slow frame may have no new camera setup.
     if (s.orbit && old && old->orbit && !old->recent(sample.tick)) s.stopOrbit(false);
     auto& options=player.mClient.getOptions();
@@ -407,7 +426,10 @@ void publish(unsigned slot,::LocalPlayer& player,Sample const& sample,
     }
     f->offset={safe(settings.rotationYaw,-30,30,0),safe(settings.rotationPitch,-30,30,0)};
     f->fov=fovOption(options);
-    auto eye=vec(::VanillaOffsetSystem::getCameraPosition(player,1));
+    auto eye=[&]{
+        Scope raw(probingPivot);
+        return vec(::VanillaOffsetSystem::getCameraPosition(player,1));
+    }();
     auto& region=player.getDimension().getBlockSourceFromMainChunkSource();
     bool fence=false;
     if (sample.grounded && settings.fenceCamera && library.fence.speed) {
@@ -425,6 +447,9 @@ void publish(unsigned slot,::LocalPlayer& player,Sample const& sample,
     s.advance(library,sample,settings,dt,eye,Axes(f->target(s.look)),f->fov,fence,
               vec(box.min),vec(box.max),trace);
     f->output=s.output;
+    // A world body pass can precede the first pivot query for this tick.
+    // Pre-arm only if both ends of this transition step are inside the mask.
+    f->hide=f->output.moving && f->output.hide(0.f,f->width) && f->output.hide(1.f,f->width);
     frames[slot].store(std::move(f));
 }
 
@@ -441,17 +466,18 @@ void reset() {
 bool orbiting(unsigned slot,std::uint64_t actor,int tick) {
     if (slot>=slots || !enabled) return false;
     auto f=frames[slot].load();
-    return f && f->actor==actor && f->tick==tick && f->orbit;
+    return f && f->actor==actor && f->tick==tick && f->orbit && !authority(slot,actor);
 }
 bool applied(unsigned slot,std::uint64_t actor,int tick) {
     if (slot>=slots || !enabled) return false;
     auto f=frames[slot].load();
-    return f && f->actor==actor && f->tick==tick && f->applied;
+    return f && f->actor==actor && f->tick==tick && f->applied && !authority(slot,actor);
 }
 bool hideAvatar(unsigned slot,std::uint64_t actor,int tick) {
     if (slot>=slots || !enabled) return false;
     auto f=frames[slot].load();
-    return f && f->actor==actor && f->tick==tick && f->applied && f->hide;
+    return f && f->actor==actor && f->tick==tick && f->hide &&
+           (f->applied || f->output.moving) && !authority(slot,actor);
 }
 std::optional<bool> toggle(unsigned slot) {
     std::lock_guard lock(control);
@@ -472,7 +498,7 @@ bool toggleFreeCamera(unsigned slot) {
     std::lock_guard lock(control);
     if (slot>=slots || !enabled) return false;
     auto f=frames[slot].load();
-    return states[slot].toggleOrbit(f && f->recent(f->tick));
+    return states[slot].toggleOrbit(f && !authority(slot,f->actor) && f->recent(f->tick));
 }
 bool turnFreeCamera(unsigned slot,float yawDegrees,float pitchDegrees) {
     std::lock_guard lock(control);
