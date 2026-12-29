@@ -259,13 +259,19 @@ Sample capture(LocalPlayer& p,Bundle const& bundle) {
     s.grounded=p.isOnGround();
     s.sprint=p.isSprinting();
     s.crouch=p.isSneaking();
-    s.swimming=p.isSwimming();
+    bool water=p.isInWater();
+    s.swimming=p.isSwimming() && water;
     s.underwater=p.isImmersedInWater();
     s.climbing=!s.swimming && p.onClimbableBlock();
-    s.crawling=!s.swimming && p.isCrawling();
+    s.crawling=!water && !s.underwater && p.isCrawling();
     s.gliding=p.isGliding();
     s.flying=!s.gliding && p.isFlying();
-    if (auto ride=p.getVehicle()) s.riding=ride->getTypeName();
+    if (auto ride=p.getVehicle()) {
+        s.riding=ride->getTypeName();
+        auto v=ride->getPosDelta();
+        auto speed=std::hypot(double(v.x),double(v.y),double(v.z));
+        if (speed<=8.) s.vehicleSpeed=speed;
+    }
     captureEntry(p,s);
     ambient::Scan music;
     {
@@ -279,7 +285,12 @@ Sample capture(LocalPlayer& p,Bundle const& bundle) {
     auto& ctx=p.getEntityContext();
     if (auto input=ctx.tryGetComponent<MoveInputComponent>()) {
         auto const& axes=*input->mMove;
-        s.directionMagnitude=std::min(1.,std::hypot(double(axes.x),double(axes.y)));
+        if (std::isfinite(double(axes.x)) && std::isfinite(double(axes.y))) {
+            s.hasAxes=true;
+            s.inputForward=std::clamp(double(axes.y),-1.,1.);
+            s.inputRight=std::clamp(-double(axes.x),-1.,1.);
+            s.directionMagnitude=std::min(1.,std::hypot(s.inputRight,s.inputForward));
+        }
         using F=::MoveInputState::Flag;
         auto down=[&](F f) { return input->mRawInputState->mFlagValues->test(unsigned(f)); };
         s.dive.jump=down(F::JumpDown) || down(F::JumpInputCurrentlyDown);

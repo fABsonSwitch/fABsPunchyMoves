@@ -1,6 +1,6 @@
 format = 4
 id = "github.com/fABsonSwitch/fABsPunchyMoves"
-version = "0.1.0-dev.15"
+version = "0.1.0-dev.16"
 
 [info]
 name = "fABs’ Punchy! Moves"

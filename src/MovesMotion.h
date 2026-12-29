@@ -51,6 +51,19 @@ struct Rules {
         auto d=detail::find(defaults,"jump");
         return lookup(d ? detail::find(*d,type) : nullptr,side);
     }
+    bool vehicle(char const* group,std::string_view id) const {
+        auto d=detail::find(defaults,group);
+        auto ids=d?detail::find(*d,"entities"):nullptr;
+        if (!ids || !ids->is_array()) return false;
+        for (auto const& e:*ids) if (e.is_string()) {
+            std::string_view pattern=e.get_ref<std::string const&>();
+            if (pattern==id) return true;
+            auto star=pattern.find('*');
+            if (star!=pattern.npos && id.size()+1>=pattern.size() &&
+                id.starts_with(pattern.substr(0,star)) && id.ends_with(pattern.substr(star+1))) return true;
+        }
+        return false;
+    }
     Document const* direction(bool crawl,char const* key) const {
         auto d=detail::find(defaults,crawl?"crawling":"walking");
         auto directions=d ? detail::find(*d,"directions") : nullptr;
@@ -63,16 +76,27 @@ struct Ground {
     std::array<double,4> weights{1.,0.,0.,0.};
     Clip const* run{};
     double runTime{};
-    bool running{},nextRunRight{true};
+    bool running{},nextRunRight{true},wasCrawling{};
 
     Pose tick(Rules const& r,Sample const& s,ControllerState& state,bool grounded,bool crawl,bool first,bool startAllowed) {
         double speed=std::hypot(s.forward,s.right);
         bool crouching=grounded && s.crouch;
-        bool sprinting=grounded && !crouching && s.sprint && s.forward>.05*speed;
+        double forward=s.forward,right=s.right;
+        bool commanded=s.hasAxes && (std::abs(s.inputForward)>=.01 || std::abs(s.inputRight)>=.01);
+        if (commanded) {
+            forward=s.inputForward;
+            right=s.inputRight;
+        }
+        // Java prefers forward/back over a simultaneous strafe, then the
+        // dominant displacement axis if there is no directional input.
+        bool longitudinal=commanded?std::abs(forward)>=.01:std::abs(forward)>=std::abs(right);
+        size_t direction=longitudinal?(forward<0.?1u:0u):(right<0.?2u:3u);
+        double magnitude=commanded?s.directionMagnitude:speed;
+        bool sprinting=grounded && !crouching && s.sprint && direction==0 && (speed>.0125 || magnitude>.05);
         double minimum=std::max(0.,r.number("walking","minimum_displacement",.0005));
         double maximum=std::max(minimum,r.number("walking","maximum_displacement",.35));
         double distance=speed<minimum || speed>8. ? 0. : std::min(maximum,speed);
-        bool moving=distance>0.;
+        bool moving=speed>.0125 || magnitude>.05;
         double use=s.usingItem ? std::clamp(s.useSpeed,.1,1.) : 1.;
         useScale=approach(useScale,use,9.);
         double stride=std::max(.05,r.number("walking",crouching?"crouch_stride_blocks_per_cycle":
@@ -80,18 +104,25 @@ struct Ground {
         double cap=std::max(0.,r.number("walking",crouching?"crouch_max_cycles_per_second":
                          sprinting?"sprint_max_cycles_per_second":"max_cycles_per_second",
                          crouching?.75:sprinting?1.5833334:1.25));
-        if (moving && grounded) state.phase=unit(state.phase+std::min(distance/stride,dt*cap));
+        if (grounded && distance>0.) state.phase=unit(state.phase+std::min(distance/stride,dt*cap));
+        if (crawl && !wasCrawling) {
+            crawlPhase=0.;
+            state.crouch=crouchTime=0.;
+            weights={};
+            weights[magnitude>.05?direction:0]=1.;
+        }
         if (crawl && moving) crawlPhase=unit(crawlPhase+dt*std::clamp(speed*10.,.35,1.45));
+        wasCrawling=crawl;
         double reference=r.number("walking","amplitude_reference_speed",0.)*use;
         double maxAmp=std::max(0.,r.number("walking","max_amplitude",1.2));
         state.amplitude=approach(state.amplitude,reference>0.?std::clamp(distance/reference,0.,maxAmp):1.,9.);
         state.walk=approach(state.walk,grounded&&moving?detail::fraction(speed/(.11*use)):0.,9.);
         state.sprint=approach(state.sprint,sprinting?1.:0.,8.);
-        if (moving) {
-            double denom=std::abs(s.forward)+std::abs(s.right);
-            std::array<double,4> goals{std::max(0.,s.forward)/denom,std::max(0.,-s.forward)/denom,
-                                       std::max(0.,-s.right)/denom,std::max(0.,s.right)/denom};
-            for (size_t i=0;i<4;++i) weights[i]=first?goals[i]:approach(weights[i],goals[i],8.);
+        if ((crawl && magnitude>.05) || (grounded && moving)) {
+            for (size_t i=0;i<4;++i) {
+                double goal=i==direction?1.:0.;
+                weights[i]=first?goal:approach(weights[i],goal,8.);
+            }
         }
         idleTime+=dt;
         auto idle=r.clip("idle");
@@ -229,22 +260,77 @@ struct Glide {
     }
 };
 
+// SwimLayer uses the signed control direction for clip choice and measured
+// velocity for playback. Keep a normalized cycle across unequal clip lengths.
+struct Swim {
+    Clip const* clip{};
+    Clip const* prior{};
+    double time{},priorTime{},playback{},fade{},pitch{};
+    Pose tick(Rules const& r,Sample const& s,ControllerState& state,double horizontal, double speed) {
+        int vertical=int(s.dive.jump)-int(s.dive.sneak);
+        auto surface=r.clip("swimming","surface"), submerged=r.clip("swimming","underwater");
+        auto upright=r.clip("swimming","vertical");
+        bool upDown=vertical && upright;
+        auto next=upDown?upright:(s.underwater && submerged?submerged:surface);
+        if (!next) next=submerged?submerged:upright;
+        if (!next) return {};
+        if (next!=clip) {
+            prior=clip;
+            priorTime=time;
+            time=prior ? unit(time/length(*prior))*length(*next) : 0.;
+            clip=next;
+            fade=0.;
+        }
+        double movement=s.hasAxes?std::min(1.,std::abs(s.inputForward)+std::abs(s.inputRight)):s.directionMagnitude;
+        double rate=0.;
+        if (upDown) rate=std::clamp(speed/.2,.45,1.);
+        else if (movement>.01 || horizontal>.015) {
+            rate=std::clamp(std::max(horizontal,movement*.09)/.2,.45,1.);
+            if (s.sprint) rate*=std::clamp(r.number("swimming","sprint_playback_multiplier",1.25),1.,1.25);
+            if ((s.hasAxes?s.inputForward:s.forward)<-.01) rate=-rate;
+        }
+        playback=std::lerp(playback,rate*std::max(0.,r.number("swimming","timer_scale",1.)),.35);
+        time+=dt*playback;
+        state.swimTime=time;
+        state.locomotion=name(clip);
+        auto cycle=[](Clip const* c,double t){return frame(c,unit(t/length(*c))*length(*c));};
+        auto pose=cycle(clip,time);
+        if (prior) {
+            priorTime+=dt*playback;
+            fade+=dt;
+            if (fade>=.2) prior=nullptr;
+            else pose=mix(cycle(prior,priorTime),pose,smooth(fade/.2));
+        }
+        pitch=approach(pitch,-vertical*std::max(0.,r.number("swimming","vertical_tilt_degrees",30.8)),5.);
+        if (std::abs(pitch)>.0001) {
+            auto root=pose.get(Bone::Root,Component::Rotation);
+            root[0]+=pitch;
+            pose.set(slot(Bone::Root,Component::Rotation),root);
+        }
+        return pose;
+    }
+};
+
 struct MotionDriver {
-    enum class Mode { Ground, Air, Climb, Crawl, Swim, Fly, Glide, Sit, Ride };
+    enum class Mode { Ground, Air, Climb, Crawl, Swim, Fly, Glide, Sit, Ride, NativeSeat };
     Mode mode{Mode::Ground};
     Ground ground;
     dive::Entry entry;
     Clip const* jump{};
     Clip const* land{};
     Glide glide;
+    Swim swim;
+    double passengerMoving{};
     double time{}, jumpTime{}, landTime{}, climbTime{}, deepest{}, fastest{};
     bool foot{};
     Carry carry;
     Pose displayed;
-    static Mode choose(Sample const& s) {
-        if (s.riding.ends_with("nautilus")) return Mode::Ride;
-        if (s.riding.ends_with("boat") || s.riding.ends_with("raft") || s.riding.ends_with("minecart"))
-            return Mode::Sit;
+    static Mode choose(Rules const& r,Sample const& s) {
+        if (!s.riding.empty()) {
+            if (r.vehicle("passenger_state",s.riding)) return Mode::Ride;
+            if (r.vehicle("sitting_state",s.riding)) return Mode::Sit;
+            return Mode::NativeSeat;
+        }
         if (s.gliding) return Mode::Glide;
         if (s.flying) return Mode::Fly;
         if (s.climbing) return Mode::Climb;
@@ -258,14 +344,18 @@ struct MotionDriver {
         bool wasLoop=entry.looping;
         auto loop=prior==dive::Variant::None?nullptr:r.clip("water_dive",entry.loop());
         entry.advance(s,r,dt,loop?length(*loop):0.);
-        mode=choose(s);
-        if (entry.swimming || entry.looping) mode=Mode::Swim;
+        mode=choose(r,s);
+        // Entry completion allows an actual swim. A wading player or a
+        // passenger must never stay in the stroke loop just from contact.
+        if (entry.looping) mode=Mode::Swim;
         if (mode!=old) {
             time=0.;
             if (!first) carry.capture(displayed);
             if (mode!=Mode::Ground) land=nullptr;
             if (mode==Mode::Climb) climbTime=0.;
-            if (mode==Mode::Swim) state.swimTime=0.;
+            swim={};state.swimTime=0.;
+            passengerMoving=0.;
+            if (mode==Mode::NativeSeat) carry={};
         }
         time+=dt;
         state.transition={};
@@ -280,9 +370,9 @@ struct MotionDriver {
             p=frame(c,t);
             state.locomotion=name(c);
         };
-        if (!first && (prior!=entry.variant || wasLoop!=entry.looping)) {
+        if (mode!=Mode::NativeSeat && !first && (prior!=entry.variant || wasLoop!=entry.looping)) {
             double seconds=entry.looping?r.number("water_dive","entry_blend_seconds",.45):
-                           entry.swimming?r.number("water_dive","swim_blend_seconds",.6):1./6.;
+                           entry.swimming && mode==Mode::Swim?r.number("water_dive","swim_blend_seconds",.6):1./6.;
             carry.capture(displayed,1./std::clamp(seconds,.05,5.));
         }
         if (entry.variant!=dive::Variant::None) {
@@ -356,18 +446,34 @@ struct MotionDriver {
             }
             jump=nullptr; deepest=fastest=state.descent=state.fall=0.;
             if (mode==Mode::Swim) {
-                auto c=r.clip("swimming",!s.underwater?"surface":std::abs(s.vertical)>horizontal?"vertical":"underwater");
-                double scale=std::clamp(speed/.2,.45,1.);
-                if (s.sprint) scale*=std::clamp(r.number("swimming","sprint_playback_multiplier",1.),1.,1.25);
-                state.swimTime+=dt*scale;
-                use(c,state.swimTime);
-            } else if (mode==Mode::Fly || mode==Mode::Sit) {
-                auto group=mode==Mode::Fly?"creative_fly":"sitting_state";
-                use(r.clip(group,"pose"),time);
-                add(p,frame(r.clip(group,"idle"),time));
+                auto stroke=swim.tick(r,s,state,horizontal,speed);
+                if (stroke.authored.any()) p=stroke;
+            } else if (mode==Mode::Fly) {
+                use(r.clip("creative_fly","pose"),time);
+                add(p,frame(r.clip("creative_fly","idle"),time));
+            } else if (mode==Mode::Sit) {
+                auto seat=r.clip("sitting_state","pose");
+                use(seat,time);
+                if (seat) {
+                    // The native vehicle already provides the seat height.
+                    auto position=p.get(Bone::Root,Component::Position);
+                    position[1]-=frame(seat,0.).get(Bone::Root,Component::Position)[1];
+                    p.set(slot(Bone::Root,Component::Position),position);
+                }
+                if (s.riding.ends_with("minecart")) add(p,frame(r.clip("sitting_state","idle"),time));
             } else if (mode==Mode::Ride) {
-                bool moving=speed>r.number("passenger_state","speed_threshold",.12);
-                use(r.clip("passenger_state",moving?"moving":"idle"),time);
+                auto idle=r.clip("passenger_state","idle"), moving=r.clip("passenger_state","moving");
+                double threshold=std::max(.001,r.number("passenger_state","speed_threshold",.12));
+                double v=s.vehicleSpeed>=0.?s.vehicleSpeed:speed;
+                double target=moving?smooth((v/threshold-.65)/.35):0.;
+                passengerMoving=approach(passengerMoving,target,6.);
+                auto weight=smoother(passengerMoving);
+                if (idle && moving) {
+                    p=mix(frame(idle,time),frame(moving,time),weight);
+                    state.locomotion=name(weight>.5?moving:idle);
+                } else use(idle?idle:moving,time);
+            } else if (mode==Mode::NativeSeat) {
+                p={};state.locomotion={};state.motion=Motion::Standing;
             } else if (mode==Mode::Glide) {
                 auto intense=r.clip("elytra","high_speed");
                 use(r.clip("elytra","normal"),time);

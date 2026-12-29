@@ -109,7 +109,7 @@ struct MobHurtTimeComponent {int mValue{};};
 struct Context:MoveInputComponent,MobHurtTimeComponent {
     template<typename T> T* tryGetComponent(){return this;}
 };
-struct Ride {std::string id;std::string const& getTypeName(){return id;}};
+struct Ride {std::string id;std::string const& getTypeName(){return id;} Vec3 getPosDelta() const{return {.18f,.24f,0.f};}};
 class LocalPlayer {
 public:
     struct ID {std::uint64_t rawID{0xB10CFFFF80000031ULL};} id;
@@ -190,6 +190,7 @@ int main(){
     assert(first.actor==0xB10CFFFF80000031ULL && first.dimension==0 && first.tick==1);
     p.pos={-.25f,.4f,.15f};p.context.axes={.6f,.8f};
     auto move=next();
+    assert(move.hasAxes && std::abs(move.inputForward-.8)<1.e-5 && std::abs(move.inputRight+.6)<1.e-5);
     assert(std::abs(move.right-.25)<1.e-5&&std::abs(move.forward-.15)<1.e-5&&std::abs(move.vertical-.4)<1.e-5&&move.directionMagnitude>.999);
     p.angle.y=90;p.pos.x-=.3f;p.pos.z+=.2f;
     move=next();assert(std::abs(move.forward-.3)<1.e-5&&std::abs(move.right+.2)<1.e-5);
@@ -239,7 +240,10 @@ int main(){
     p.world.water.depth=0;p.world.water.mat.mType=Mat::Lava;
     move=next();assert(!move.dive.clear && move.dive.lava>6.);
     p.world.water.mat.mType=Mat::Water;p.world.floor.id="minecraft:stone";p.ground=true;
-    Ride boat{"minecraft:oak_boat"};p.rider=&boat;assert(next().riding==boat.id);p.rider=nullptr;
+    p.crawl=true;p.shallow=true;assert(!next().crawling);
+    p.shallow=false;assert(next().crawling);p.crawl=false;
+    Ride boat{"minecraft:oak_boat"};p.rider=&boat;auto passenger=next();p.rider=nullptr;
+    assert(passenger.riding==boat.id && std::abs(passenger.vehicleSpeed-.3)<1.e-5);
     std::array pairs{
         "SWORD iron_sword","PICKAXE golden_pickaxe","AXE wooden_axe","HOE copper_hoe","SHOVEL diamond_shovel",
         "SHIELD shield","MACE mace","FLINT flint_and_steel","SHEARS shears","CROSSBOW crossbow","MAP filled_map",

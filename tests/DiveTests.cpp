@@ -131,7 +131,7 @@ static void playback(Bundle const& b) {
     CHECK(state.locomotion=="belly_flop" && state.transition=="belly_loop");
     s.dive.sneak=false;s.dive.inWater=true;step();
     CHECK(state.locomotion=="belly_loop");
-    s.directionMagnitude=.5;s.forward=.15;s.vertical=0;step();
+    s.directionMagnitude=.5;s.forward=.15;s.vertical=0;s.swimming=true;step();
     CHECK(state.locomotion=="swimming_overwater");
     s.underwater=true;step(13);
     CHECK(state.locomotion=="swimming_underwater");
@@ -144,7 +144,11 @@ static void playback(Bundle const& b) {
     s.foreign=false;s.dive.clear=false;step();
     CHECK(state.locomotion!="dive" && state.transition.empty());
     s=falling();step(4);s.dive.inWater=true;step(20);
-    CHECK(state.locomotion=="swimming_vertical" || state.locomotion=="swimming_overwater");
+    CHECK(!state.locomotion.starts_with("swimming_"));
+    s.swimming=true;s.underwater=true;step();
+    CHECK(state.locomotion=="swimming_underwater");
+    s.swimming=false;s.underwater=false;s.grounded=true;step();
+    CHECK(!state.locomotion.starts_with("swimming_"));
 }
 int main(int argc,char** argv) {
     geometry();

@@ -211,6 +211,14 @@ struct ItemDriver {
         base=equipment.hands(base,state.motion);
         base=held.update(base,dt,state.motion);
         surface.apply(b,base);
+        base=applyActions(state,base);
+        base=equipment.worn(base,state.motion);
+        state.equipment=equipment.active();
+        state.held=name(held.current());
+        state.emote=name(greetings.current());
+        return base;
+    }
+    Pose applyActions(ControllerState& state,Pose base) {
         auto clip=actions.current();
         double step=dt;
         // Java controls the lifespan of a layer independently of the file's
@@ -224,12 +232,30 @@ struct ItemDriver {
             actions.stop(Priority::Item,.12);
         base=actions.update(base,step,state.motion);
         base=reactions.update(base,dt,state.motion);
-        base=equipment.worn(base,state.motion);
-        state.equipment=equipment.active();
         state.item=name(actions.current());
-        state.held=name(held.current());
         state.reaction=name(reactions.current());
-        state.emote=name(greetings.current());
+        return base;
+    }
+    Pose traversal(Bundle const& b,Sample const& s,Sample const& prev,ControllerState& state,Pose base) {
+        // A crawl or water entry owns the body. Fluid's only explicit
+        // use_item binding is the shield. Its block and impact can still
+        // affect the hands while standing actions are suspended.
+        Sample block;
+        block.shield=s.shield || (s.group=="SHIELD" && s.usingItem);
+        block.left=s.left;
+        block.occupied=s.occupied;
+        block.hurt=s.hurt && block.shield;
+        block.brokenShield=s.brokenShield;
+        block.brokenLeft=s.brokenLeft;
+        if (block.shield && block.left!=prev.left) sustained.clear();
+        route(b,block,block,state,false,false);
+        auto overlay=applyActions(state,base);
+        for (auto bone:{Bone::RightArm,Bone::LeftArm,Bone::RightItem,Bone::LeftItem}) {
+            for (auto part:{Component::Position,Component::Rotation,Component::Scale}) {
+                auto i=slot(bone,part);
+                if (overlay.authored[i]) base.set(i,overlay.value[i]);
+            }
+        }
         return base;
     }
 };
@@ -244,12 +270,21 @@ class Controller {
     ControllerState status;
     Sample last;
     Pose previous,current;
+    bool traversing{};
 
     void tick(Bundle const& b,Sample const& s) {
         bool first=!source;
         auto base=driver.tick(movement::Rules(b),s,status,first);
         previous=current;
-        current=items.tick(b,s,last,status,base,first);
+        bool exclusive=driver.mode==movement::MotionDriver::Mode::Crawl || driver.entry.variant!=dive::Variant::None;
+        bool changed=exclusive!=traversing;
+        if (changed) {
+            items={};
+            status.item=status.held=status.reaction=status.equipment=status.emote={};
+            status.balance=status.statusIdle=status.biome=status.shiver=status.ambient={};
+            traversing=exclusive;
+        }
+        current=exclusive?items.traversal(b,s,last,status,base):items.tick(b,s,last,status,base,first || changed);
         if (first) previous=current;
         last=s; source=&b;
         ++status.steps;
