@@ -78,7 +78,13 @@ std::shared_ptr<Config const> read() { return current.load(); }
 
 void testMenu() {
     path="menu-test.json";
-    document=Json{{"future",{{"preserve","yes"}}},{"helloKey",0x7c}};
+    document=Json{{"future",{{"preserve","yes"}}},{"helloKey",0x7c},{"shoulderKey",77},{"editorKey",76}};
+    auto old=decode(document);
+    assert(old.keys[Shoulder]==0x24 && old.keys[Edit]==0x2d && old.keys[Hello]==0x7c);
+    auto custom=decode(Json{{"shoulderKey",0x61},{"editorKey",0},{"staticKey",77},{"helloKey",76},
+                            {"horizontal",.56},{"shoulderCamera",false}});
+    assert(custom.keys[Shoulder]==0x61 && !custom.keys[Edit] && custom.keys[Static]==0x24 &&
+           custom.keys[Hello]==0x2d && custom.camera.horizontal==.56f && !custom.camera.enabled);
     current.store(std::make_shared<Config>(decode(document)));
     assert(configure(callbacks()) && persist && registered);
     assert(categories.size()==4 && toggles.size()==10 && axes.size()==6 && keys.size()==8);
@@ -91,7 +97,7 @@ void testMenu() {
     assert(read()->keys==prior);
     for (int key:options.codes) {
         assert(Config::allowed(key));
-        assert(key!=0x77 && key!=0x78 && key!=0x76 && key!='I' && key!='J' && key!='P');
+        assert(key!=0x77 && key!=0x78 && key!=0x76 && key!='I' && key!='J' && key!='P' && key!='L' && key!='M');
     }
     for (auto const& [name,toggle]:toggles) {
         assert(toggle.get());
@@ -122,6 +128,7 @@ void testMenu() {
     Json saved;
     in>>saved;
     auto restored=decode(saved);
+    assert(saved.at("shoulderKey")==0x24 && saved.at("editorKey")==0x2d);
     assert(saved.at("future").at("preserve")=="yes" && restored.keys==prior);
     for (auto const& option:switches) assert(restored.camera.*option.member==read()->camera.*option.member);
     for (auto const& axis:sliders) assert(restored.camera.*axis.member==read()->camera.*axis.member);

@@ -36,10 +36,11 @@ int main() {
     orderedKeys();
     Config base;
     assert(base.enabled && base.camera.enabled);
-    assert(base.action('M')==Shoulder && base.action('L')==Edit);
+    assert(base.action(0x24)==Shoulder && base.action(0x2d)==Edit);
+    assert(base.action('M')==Count && base.action('L')==Count);
     assert(base.action('0')==Free && base.action('U')==Wheel);
     assert(base.action(0)==Count && base.action(0x77)==Count);
-    for (int key:{'I','J','P','W','A','S','D','E','Q','F'}) assert(!base.allowed(key));
+    for (int key:{'I','J','P','W','A','S','D','E','Q','F','L','M'}) assert(!base.allowed(key));
     for (int key:{0x74,0x75,0x76,0x77,0x78,0x79,0x7a,0x7b}) assert(!base.allowed(key));
     unsigned cases{};
     for (std::size_t i=0;i<=Count;++i) for (int key=-1;key<=256;++key) {

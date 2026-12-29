@@ -54,7 +54,7 @@ Config decode(Json const& doc) {
     for (auto const& r:sliders) c.camera.*r.member=doc.value(r.id,c.camera.*r.member);
     clamp(c.camera);
     for (std::size_t i=0;i<Count;++i) if (doc.contains(names[i])) {
-        auto key=doc.at(names[i]).get<int>();
+        auto key=Config::migrate(doc.at(names[i]).get<int>());
         if (Config::allowed(key)) c.assign(i,key);
     }
     return c;
@@ -133,7 +133,9 @@ struct Options {
     Options() {
         auto add=[&](int key,std::string const& label) { codes.push_back(key);choices+=label;choices+='\0'; };
         add(0,"Unbound");
-        for (auto k:{'M','L','0','U'}) add(k,std::string(1,k));
+        add(Config::shoulderDefault,"Home");
+        add(Config::editorDefault,"Insert");
+        for (auto k:{'0','U'}) add(k,std::string(1,k));
         for (int i=0;i<10;++i) add(VK_NUMPAD0+i,"Numpad "+std::to_string(i));
         for (int i=0;i<12;++i) add(VK_F13+i,"F"+std::to_string(13+i));
         for (std::size_t i=0;i<Count;++i) indexes[i]=i;
@@ -219,7 +221,13 @@ bool start(std::filesystem::path const& dir) {
             f>>document;
         }
         current.store(std::make_shared<Config>(decode(document)));
+        bool migrated=false;
+        for (auto name:names) if (document.contains(name)) {
+            int key=document.at(name).get<int>();
+            migrated|=Config::migrate(key)!=key;
+        }
         if (!existing) write();
+        else if (migrated) save(nullptr);
         Menu menu;
         if (auto api=menu.get(); api && !configure(*api)) {
             if (registered && api->unregister(id)) registered=false;

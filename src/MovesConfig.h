@@ -42,13 +42,16 @@ inline constexpr std::array<Text,Count> names{
 struct Config {
     bool enabled{true};
     camera::Settings camera;
-    std::array<int,Count> keys{'M','L','0','U',0,0,0,0};
+    static constexpr int shoulderDefault=0x24, editorDefault=0x2d; // Home, Insert
+    std::array<int,Count> keys{shoulderDefault,editorDefault,'0','U',0,0,0,0};
 
-    // Only the four free letter/digit bindings, numpad and additional
-    // function keys are offered. Keep F8 and the other mods' defaults free.
+    // Leave M to maps, L to Lamium and F8 to ModMenuBE.
     static constexpr bool allowed(int key) {
-        return !key || key=='M' || key=='L' || key=='0' || key=='U' ||
+        return !key || key==shoulderDefault || key==editorDefault || key=='0' || key=='U' ||
                (key>=0x60 && key<=0x69) || (key>=0x7c && key<=0x87);
+    }
+    static constexpr int migrate(int key) {
+        return key=='M' ? shoulderDefault : key=='L' ? editorDefault : key;
     }
     bool assign(std::size_t index,int key) {
         if (index>=Count || !allowed(key)) return false;
