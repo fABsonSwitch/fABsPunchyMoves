@@ -143,6 +143,8 @@ void keyInput(ll::event::KeyInputEvent& e) {
         if ((GetKeyState(m) | GetAsyncKeyState(m)) & 0x8000) return;
     auto action=cfg->action(code,fullKeyboard.load());
     if (action==settings::Count) return;
+    if ((action==settings::Shoulder || action==settings::Edit || action==settings::Free) &&
+        !camera::cameraKeysAvailable()) return;
     if (!repeated) pending.fetch_or(1u<<action);
     e.cancel();
 }

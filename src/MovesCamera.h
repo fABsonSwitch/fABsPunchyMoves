@@ -16,6 +16,7 @@ struct Settings {
     bool ladderBodyLock{true};
 };
 
+bool cameraKeysAvailable() noexcept;
 bool foreignEditor() noexcept;
 bool install();
 bool uninstall();

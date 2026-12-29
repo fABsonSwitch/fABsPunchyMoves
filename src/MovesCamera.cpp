@@ -107,7 +107,9 @@ std::uint32_t authority(unsigned slot,std::uint64_t actor) noexcept {
     auto mode=std::bit_cast<int (*)()>(GetProcAddress(module,"EpicFight_InCombatV1"));
     auto query=std::bit_cast<CameraQuery>(GetProcAddress(module,"EpicFight_CameraV1"));
     auto flags=query?query(slot,actor):0u;
-    if (!mode || mode()!=0 || flags>3u) flags|=combat;
+    // Older Epic Fight builds report build mode but still shift the
+    // bow camera. Without a pivot query only the body can opt in safely.
+    if (!mode || mode()!=0 || !query || flags>3u) flags|=combat;
     FreeLibrary(module);
     return flags;
 }
@@ -362,6 +364,9 @@ bool removeHooks() {
 extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_CameraProbeV1() noexcept {
     return probingPivot?1u:0u;
 }
+bool cameraKeysAvailable() noexcept {
+    return !authority(0,0);
+}
 bool foreignEditor() noexcept {
     return (authority(0,0)&setup)!=0;
 }
@@ -414,7 +419,7 @@ void publish(unsigned slot,::LocalPlayer& player,Sample const& sample,
     auto f=std::make_shared<Frame>();
     f->slot=slot;f->token=s.token;f->actor=sample.actor;f->dimension=s.dimension;f->tick=s.tick;
     // Input evaluation can precede this tick's first render, as in Java.
-    if (old && old->actor==f->actor && old->dimension==f->dimension && old->token==f->token) {
+    if (!(owner&shoulder) && old && old->actor==f->actor && old->dimension==f->dimension && old->token==f->token) {
         std::lock_guard rayLock(old->rayLock);
         f->rendered=old->rendered;
     }
