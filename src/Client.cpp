@@ -296,7 +296,7 @@ public:
                 !(render=body::install(lookup)) || !(tick=PlayerTick::hook()>=0))
                 throw std::runtime_error("Unable to attach client hooks");
             auto& bus=ll::event::EventBus::getInstance();
-            keys=bus.emplaceListener<ll::event::KeyInputEvent>(keyInput);
+            keys=bus.emplaceListener<ll::event::KeyInputEvent>(keyInput,ll::event::EventPriority::Low);
             exitLevel=bus.emplaceListener<ll::event::ClientExitLevelEvent>([](auto&){clear();});
             reported=false;
             running=true;
