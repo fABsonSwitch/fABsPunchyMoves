@@ -1,0 +1,235 @@
+#include "MovesCameraState.h"
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+
+namespace cam=punchy_moves::camera;
+namespace d=cam::detail;
+using punchy_moves::Sample;
+using punchy_moves::Bundle;
+using punchy_moves::Document;
+using d::V;
+int count=0;
+#define CHECK(expr) do { ++count; if (!(expr)) { std::cerr<<"failed at "<<__LINE__<<" "<<#expr<<"\n"; std::exit(1); } } while (0)
+bool close(float a,float b,float eps=.0001f) { return std::abs(a-b)<eps; }
+
+static void transitions() {
+    Sample sample;
+    sample.actor=7;
+    cam::Settings settings;
+    d::State s;
+    CHECK(!s.toggle().has_value());
+    s.bind(sample,123);
+    CHECK(s.perspective(sample,settings,0,.05f)==0);
+    CHECK(!s.transition.active);
+    CHECK(s.perspective(sample,settings,1,.05f)==1);
+    CHECK(s.transition.manual && !s.transition.active);
+    CHECK(s.toggle()==true);
+    CHECK(s.perspective(sample,settings,1,.05f)==1 && s.transition.active);
+    CHECK(s.transition.lens(95).x==0 && s.transition.lens(95).y==0 && s.transition.lens(95).fov==95);
+    for (int i=1;i<9;++i) s.perspective(sample,settings,1,.05f);
+    auto half=s.transition.lens(95);
+    CHECK(close(half.depth,1.25f));
+    CHECK(close(half.x,1.17f*d::smooth(.5f,.18f)));
+    CHECK(close(half.y,-.11f*d::smooth(.5f,.12f)));
+    CHECK(close(half.fov,std::lerp(95.f,70.f,d::smooth(.5f,.3f))));
+    for (int i=9;i<18;++i) s.perspective(sample,settings,1,.05f);
+    CHECK(s.transition.amount==1 && !s.transition.moving());
+    CHECK(!s.toggleOrbit(false));
+    s.look={175,5};
+    CHECK(s.toggleOrbit(true) && s.turn(15,105));
+    CHECK(s.orbit->yaw==-170 && s.orbit->pitch==90);
+    CHECK(!s.turn(d::infinity,5));
+    CHECK(s.toggleOrbit(true) && !s.orbit && s.release->pitch==90);
+    CHECK(!s.turn(10,0));
+    CHECK(s.toggleOrbit(true));
+    s.suspend();
+    CHECK(!s.orbit && !s.release && !s.ready);
+    CHECK(!s.toggle().has_value());
+    s.perspective(sample,settings,1,.05f);
+    CHECK(s.transition.active && s.transition.requested);
+    settings.enabled=*s.toggle();
+    CHECK(!settings.enabled);
+    for (int i=0;i<14;++i) CHECK(s.perspective(sample,settings,1,.05f)==1);
+    CHECK(s.transition.active && !s.transition.requested);
+    CHECK(s.perspective(sample,settings,1,.02f)==0);
+    CHECK(!s.transition.active);
+    settings.enabled=true;
+    s.command=true;
+    CHECK(s.perspective(sample,settings,0,.05f)==1);
+    CHECK(s.perspective(sample,settings,2,.05f)==2);
+    CHECK(!s.transition.active && s.transition.manual);
+    s.command=true;
+    CHECK(s.perspective(sample,settings,2,.05f)==1);
+    s.manual();
+    CHECK(s.perspective(sample,settings,1,.05f)==1 && !s.transition.active);
+    CHECK(s.toggle()==true);
+    sample.dimension=1;
+    s.bind(sample,123);
+    CHECK(!s.command && !s.transition.manual);
+    s.perspective(sample,settings,1,.05f);
+    CHECK(s.transition.active);
+    sample.usingItem=true;
+    sample.item="minecraft:spyglass";
+    CHECK(s.perspective(sample,settings,1,.05f)==0 && s.transition.spyglass);
+    CHECK(s.perspective(sample,settings,0,.05f)==0);
+    sample.usingItem=false;
+    CHECK(s.perspective(sample,settings,0,.05f)==1 && !s.transition.spyglass);
+    sample.usingItem=true;
+    CHECK(s.perspective(sample,settings,1,.05f)==0);
+    s.manual();
+    sample.usingItem=false;
+    CHECK(s.perspective(sample,settings,0,.05f)==0);
+    ++sample.actor;
+    s.bind(sample,123);
+    CHECK(!s.ready && !s.transition.active);
+    s.perspective(sample,settings,1,.05f);
+    s.bind(sample,432);
+    CHECK(!s.ready && !s.transition.active);
+    sample.tick=400;
+    s.perspective(sample,settings,1,.05f);
+    sample.tick=0;s.bind(sample,432);
+    CHECK(!s.ready && !s.transition.active);
+}
+
+static void geometry() {
+    d::Axes forward({0,0});
+    auto standard=d::base({});
+    CHECK(glm::length(forward.offset(standard)-V(-1.17f,-.11f,-2.5f))<.0001f);
+    d::Axes turned({90,30});
+    d::Axes up({-90,-90});
+    for (auto target:{forward,turned,up}) {
+        CHECK(close(glm::length(target.forward),1));
+        CHECK(close(glm::dot(target.right,target.forward),0));
+        CHECK(close(glm::dot(target.up,target.forward),0));
+        auto shift=d::pivotShift(forward,target,standard,.7f);
+        CHECK(glm::length(shift-forward.forward*4.f-target.offset(standard)*.7f)<.0001f);
+        glm::mat4 view(glm::transpose(forward.basis()));
+        view[3]=glm::vec4(.2f,.3f,.4f,1);
+        auto changed=d::orient(view,forward,target);
+        CHECK(changed[3]==view[3]);
+        CHECK(glm::length(glm::mat3(changed)*target.forward-V(0,0,-1))<.0001f);
+    }
+    int calls=0;
+    auto trace=[&](V a,V b)->std::optional<V> {
+        ++calls;
+        if (a.x<-.1f) return a+(b-a)*.25f;
+        return {};
+    };
+    CHECK(close(d::clearance(V(0),forward,{0,0,2,70},trace),.21f));
+    CHECK(calls==5);
+    CHECK(d::recover(1,.2f,.016f)==.2f);
+    CHECK(close(d::recover(.2f,1,.05f),1-.8f*std::exp(-.35f)));
+    CHECK(d::recover(.5f,d::infinity,.05f)==0);
+    d::Output o{{0,0,0,90},{0,0,2,70},.1f,1,true};
+    CHECK(o.hide(.2f,.6f) && !o.hide(1,.6f));
+    CHECK(close(o.at(.5f).fov,80));
+    CHECK(close(o.travel(.5f),.55f));
+    CHECK(!o.hide(.7f,.6f));
+    o.moving=false;o.fraction=0;
+    CHECK(o.hide(1,.6f));
+    cam::Settings settings;
+    settings.horizontal=d::infinity;settings.depth=20;settings.vertical=-9;
+    auto l=d::base(settings);
+    CHECK(l.x==1.17f && l.depth==8 && l.y==-1.5f);
+}
+
+static void contexts(d::Profiles const& p) {
+    cam::Settings settings;
+    Sample s;
+    d::Context c;
+    c.update(p,settings,s,.05f,true,3);
+    CHECK(c.onFence);
+    s.grounded=false;
+    c.update(p,settings,s,.05f,false,3);
+    CHECK(c.onFence);
+    s.grounded=true;
+    c.update(p,settings,s,.05f,false,3);
+    CHECK(!c.onFence);
+    s.sprint=true;
+    c.update(p,settings,s,.05f,false,.8f);
+    CHECK(!c.proximity.amount);
+    s.mining=true;
+    c.update(p,settings,s,.05f,false,2.1f);
+    CHECK(close(c.proximity.amount,1.f-std::exp(-.25f)));
+    CHECK(c.miningHold==2.f);
+    s.mining=false;
+    for (int i=0;i<41;++i) c.update(p,settings,s,.05f,false,d::infinity);
+    CHECK(!c.miningHold);
+    s.group="MAP";s.pitch=55;
+    c.update(p,settings,s,.05f,false,d::infinity);
+    CHECK(c.reading);
+    s.pitch=18;
+    c.update(p,settings,s,.05f,false,d::infinity);
+    CHECK(c.reading);
+    s.pitch=17;
+    c.update(p,settings,s,.05f,false,d::infinity);
+    CHECK(!c.reading);
+    s.usingItem=true;
+    c.update(p,settings,s,.05f,false,d::infinity);
+    CHECK(c.reading);
+    settings.mapCamera=false;
+    c.update(p,settings,s,.05f,false,d::infinity);
+    CHECK(!c.reading);
+    s={};
+    s.riding="minecraft:oak_boat";
+    c.update(p,settings,s,.05f,false,d::infinity);
+    CHECK(c.passenger.amount==0);
+    s.riding="minecraft:nautilus";
+    c.update(p,settings,s,.05f,false,d::infinity);
+    CHECK(c.passenger.amount>0);
+    s.group="CROSSBOW";s.usingItem=true;
+    c.update(p,settings,s,.05f,false,d::infinity);
+    CHECK(!c.ranged.amount);
+    s.charged=true;
+    c.update(p,settings,s,.05f,false,d::infinity);
+    CHECK(c.ranged.amount>0);
+    for (auto g:{"SPEAR","TRIDENT","BOW","THROWABLE"}) {
+        s={};s.group=g;s.usingItem=g!=std::string_view("THROWABLE");
+        c={};
+        c.update(p,settings,s,.05f,false,d::infinity);
+        CHECK(c.ranged.amount>0);
+    }
+    settings.bowAndCrossbowCameraFix=false;
+    c={};c.update(p,settings,s,.05f,false,d::infinity);
+    CHECK(!c.ranged.amount);
+    settings={};
+    s={};s.gliding=true;
+    d::State state;
+    state.transition.active=state.transition.requested=true;
+    state.transition.amount=1;
+    auto miss=[](V,V)->std::optional<V> { return {}; };
+    for (int i=0;i<100;++i)
+        state.advance(p,s,settings,.05f,V(0),d::Axes({0,0}),70,false,V(-1),V(1),miss);
+    CHECK(close(state.output.current.depth,p.elytra.lens.depth));
+    CHECK(state.output.fraction==1);
+    s.gliding=false;s.climbing=true;
+    for (int i=0;i<100;++i)
+        state.advance(p,s,settings,.05f,V(0),d::Axes({0,0}),70,false,V(-1),V(1),miss);
+    CHECK(close(state.output.current.depth,p.ladder.lens.depth));
+}
+
+int main(int argc,char** argv) {
+    transitions();
+    geometry();
+    Bundle b;
+    b.compat=Document::object();
+    CHECK(!d::Profiles(b).aiming.speed);
+    b.compat["cameras"]["aiming"]["camera"]={{"horizontal",1},{"depth",2},{"fov",80}};
+    CHECK(!d::Profiles(b).aiming.speed);
+    if (argc>1) {
+        std::ifstream input(argv[1]);
+        input>>b.compat;
+        d::Profiles p(b);
+        CHECK(p.passenger.speed==3.5f && p.passenger.lens.fov==68 && p.passengers.size()==2);
+        CHECK(p.proximity.speed==4 && close(p.proximity.lens.x,.44f));
+        CHECK(p.aiming.speed==4 && p.aiming.lens.fov==85);
+        CHECK(p.map.speed==4.5f && p.map.lens.fov==55);
+        CHECK(p.fence.speed==4 && p.fence.lens.depth==2.94f);
+        CHECK(p.ladder.speed==4 && p.ladder.lens.y==.11f);
+        CHECK(p.elytra.speed==3.5f && p.elytra.lens.depth==3.63f);
+        CHECK(p.throwable.speed==4 && p.throwable.lens.fov==85);
+        contexts(p);
+    }
+    std::cout<<count<<" Moves camera checks passed\n";
+}

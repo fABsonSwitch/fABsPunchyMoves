@@ -1,0 +1,28 @@
+{
+    "name": "${modName}",
+    "entry": "${modFile}",
+    "version": "${modVersion}",
+    "type": "native",
+    "platform": "${modPlatform}",
+    "author": "fABsonSwitch",
+    "optionalDependencies": [
+        {
+            "name": "ModMenuBE"
+        },
+        {
+            "name": "fABsPunchy"
+        },
+        {
+            "name": "fABsEpicFight"
+        }
+    ],
+    "modmenu": {
+        "name": "fABs’ Punchy! Moves",
+        "icon": "icon.png",
+        "links": {
+            "source": "https://github.com/fABsonSwitch/fABsPunchyMoves",
+            "issues": "https://github.com/fABsonSwitch/fABsPunchyMoves/issues"
+        }
+    },
+    "description": "Third-person animation playback for Fluid & Foolish."
+}

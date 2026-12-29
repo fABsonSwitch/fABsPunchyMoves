@@ -1,0 +1,312 @@
+#include "MovesCamera.h"
+#include "MovesClimb.h"
+#include "MovesTurn.h"
+#include "MovesController.h"
+#include "MovesDiagnostics.h"
+#include "RigFixtures.h"
+#include <cassert>
+#include <iostream>
+#include <mutex>
+#include <unordered_map>
+
+// Stand-ins for the engine's render data. The scope, channel edits and
+// ownership receipts are compiled directly from the current client sources.
+namespace punchy_moves {
+namespace host {
+#include "poses.inl"
+#include "lookup.inl"
+#include "view.inl"
+}
+namespace camera {
+bool enabled{},hidden{};
+bool applied(unsigned slot,std::uint64_t actor,int tick) {
+    return enabled && slot==1 && actor==42 && tick==8;
+}
+bool hideAvatar(unsigned,std::uint64_t,int) { return hidden; }
+}
+namespace body {
+using Raw=rig::Raw;
+using SkeletalHierarchyIndex=int;
+struct Name {
+    std::string_view text;
+    auto getString() const { return text; }
+};
+struct BoneView {
+    Name* mName;
+    int mParentBoneIndex,mParentSkeletalHierarchyIndex;
+    Raw *mDefaultTransform,*mTransform;
+    struct Matrix { int const* _m; };
+    Matrix* mMatrix{};
+};
+using Bones=std::vector<BoneView>;
+struct BoneMap : std::unordered_map<int,Bones> {
+    // The game's map can be iterated even if std::hash in this client
+    // build would look in a different bucket.
+    bool otherBuckets{};
+    iterator find(int key) {
+        return otherBuckets?end():std::unordered_map<int,Bones>::find(key);
+    }
+};
+struct Actor;
+struct BaseActorRenderContext {
+    struct Screen {
+        bool isDrawingFirstPersonObjects{},isCapturingPanorama{},isDrawingUI{},isDrawingPersistentUIElement{},
+             isDrawingEditorSelectionHighlight{};
+        int subClientId{1};
+    } mScreenContext;
+    bool mIsRenderingOnMap{};
+    float mFrameAlpha{1.f};
+    struct Client {
+        Actor* active{};
+        Actor* getLocalPlayer() const { return active; }
+    } mClientInstance;
+};
+struct RenderParams {
+    Actor* mActor;
+    BaseActorRenderContext* mBaseActorRenderContext;
+};
+struct AnimationComponent {
+    BoneMap* mBoneOrientations{};
+    RenderParams* mRenderParams{};
+    int mLastUpdateFrame{1};
+};
+using ClientAnimationComponent=AnimationComponent;
+enum class ActorFlags { IsInUi };
+struct Actor {
+    struct Identity { std::uint64_t rawID{42}; } id;
+    std::shared_ptr<AnimationComponent> mAnimationComponent;
+    int mTickCount{8},dimension{3};
+    bool mRemoved{},mLevel{true},inUi{},spectator{},invisible{},local{true},sleeping{},alive{true};
+    bool isPlayer() const { return true; }
+    bool isLocalPlayer() const { return local; }
+    bool hasRuntimeID() const { return id.rawID!=0; }
+    bool isAlive() const { return alive; }
+    bool isSleeping() const { return sleeping; }
+    bool isSpectator() const { return spectator; }
+    bool isInvisible() const { return invisible; }
+    auto getRuntimeID() const { return id; }
+    int getDimensionId() const { return dimension; }
+    bool getStatusFlag(ActorFlags) const { return inUi; }
+};
+bool punchy{},combat{};
+void const* GetModuleHandleW(wchar_t const*) { return punchy?&punchy:nullptr; }
+bool foreignMode() { return combat; }
+std::atomic<Lookup> lookup{host::lookup};
+std::atomic_uint64_t generation{},stock{},epic{},rejected{},foreign{},socketWrites{},socketPasses{};
+Raw get(Raw const& v) { return v; }
+void put(Raw& v,Raw const& data) { v=data; }
+namespace face {
+unsigned submissions{};
+void draw(BaseActorRenderContext& ctx,Actor& player,std::int64_t serial,int const& matrix) {
+    assert(ctx.mClientInstance.active==&player && serial==player.mAnimationComponent->mLastUpdateFrame);
+    assert(matrix==37);
+    ++submissions;
+}
+}
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(push)
+// The host's "bones" parameter shadows the sampler's bone count constant.
+#pragma warning(disable:4459)
+#endif
+#include "scope.inl"
+#if defined(_MSC_VER) && !defined(__clang__)
+#pragma warning(pop)
+#endif
+
+void exercise(fixtures::Input nodes) {
+    Actor player;
+    BaseActorRenderContext render;
+    render.mClientInstance.active=&player;
+    RenderParams params{&player,&render};
+    BoneMap map;
+    auto component=std::make_shared<AnimationComponent>();
+    component->mBoneOrientations=&map;
+    component->mRenderParams=&params;
+    player.mAnimationComponent=component;
+    auto& joints=map[fixtures::hierarchy];
+    std::vector<Name> names(nodes.size());
+    for (size_t i=0;i<nodes.size();++i) {
+        auto& n=nodes[i];
+        names[i]={n.name};
+        joints.push_back({&names[i],n.parent,n.hierarchy,&n.rest,&n.live});
+    }
+    auto layout=rig::identify(nodes,fixtures::hierarchy);
+    int value=37;
+    BoneView::Matrix head{&value};
+    joints[layout.index[rig::Head]].mMatrix=&head;
+    face::submissions=0;
+    auto raw=[&](rig::Part part)->Raw& { return nodes[layout.index[part]].live; };
+    auto unchanged=[&] {
+        for (auto const& n:nodes) assert(n.live==n.rest);
+    };
+    auto publish=[] {
+        auto poses=std::make_shared<host::Poses>();
+        poses->actor=42;poses->dimension=3;poses->tick=8;
+        poses->current.set(slot(Bone::LeftArm,Component::Rotation),{45.,0.,0.});
+        poses->current.set(slot(Bone::LeftItem,Component::Position),{2.,0.,0.});
+        poses->previous=poses->current;
+        host::frames[1].store(poses);
+        host::views.publish(1,{42,8,ModeSignal::Build,true,true,true,false});
+        return poses;
+    };
+    host::running=true;
+    auto receipt=publish();
+    auto flags=[] { return host::PunchyMoves_ViewV1(1,42,8); };
+    assert(flags()==0);
+    auto& screen=render.mScreenContext;
+    for (bool* gate:{&screen.isDrawingFirstPersonObjects,&screen.isCapturingPanorama,&screen.isDrawingUI,
+                     &screen.isDrawingPersistentUIElement,&screen.isDrawingEditorSelectionHighlight,
+                     &render.mIsRenderingOnMap,&player.mRemoved,&player.inUi,&player.spectator,
+                     &player.invisible,&player.sleeping,&combat}) {
+        *gate=true;
+        Scope draw(&render,&player);
+        draw.apply(*component,joints);
+        draw.submitFace();
+        assert(!face::submissions);
+        unchanged();assert(!flags());
+        *gate=false;
+    }
+    for (int* id:{&player.mTickCount,&player.dimension,&screen.subClientId}) {
+        ++*id;
+        Scope draw(&render,nullptr);
+        draw.apply(*component,joints);
+        draw.submitFace();
+        assert(!face::submissions);
+        unchanged();assert(!flags());
+        --*id;
+    }
+    for (bool protect:{true,false}) {
+        receipt=publish();
+        punchy=protect;
+        auto oldSocket=raw(rig::LeftItem);
+        auto prior=face::submissions;
+        {
+            Scope draw(&render,nullptr);
+            draw.apply(*component,joints);
+            assert(flags()==1 && receipt->applied.load());
+            assert(std::abs(raw(rig::LeftArm)[3]-45.f)<1.e-4f);
+            assert((raw(rig::LeftItem)==oldSocket)==(protect && nodes.size()!=75));
+            // A controller changed a pose channel and a cloth pass hid an arm.
+            raw(rig::LeftArm)[3]=7.f;
+            raw(rig::LeftArm)[6]=0.f;
+            {
+                Scope nested(nullptr,&player);
+                nested.apply(*component,joints);
+                nested.submitFace();
+                assert(face::submissions==prior);
+                assert(nested.edits.empty() && draw.edits.size()==1);
+            }
+            combat=true;
+            draw.submitFace();
+            assert(face::submissions==prior);
+            combat=false;
+            draw.submitFace();
+            assert(face::submissions==prior+1);
+            assert(std::abs(raw(rig::LeftArm)[3]-45.f)<1.e-4f && raw(rig::LeftArm)[6]==0.f);
+            raw(rig::LeftArm)[4]=12.f;
+            camera::enabled=true;
+            assert(flags()==3);
+            assert(!host::PunchyMoves_ViewV1(1,41,8) && !host::PunchyMoves_ViewV1(0,42,8));
+            camera::enabled=false;
+        }
+        assert(raw(rig::LeftArm)[3]==7.f && raw(rig::LeftArm)[4]==12.f && raw(rig::LeftArm)[6]==0.f);
+        raw(rig::LeftArm)=nodes[layout.index[rig::LeftArm]].rest;
+        unchanged();
+    }
+    {
+        receipt=publish();
+        auto step=std::make_shared<host::Poses>();
+        step->actor=42;step->dimension=3;step->tick=8;
+        step->current=step->previous=receipt->current;
+        step->step.ready=true;
+        step->step.currentOffset=45.f;
+        host::frames[1].store(step);
+        Scope draw(nullptr,&player);
+        draw.apply(*component,joints);
+        assert(std::abs(raw(rig::Root)[4]-45.f)<1.e-4f);
+        assert(std::abs(raw(rig::Head)[4]+45.f)<1.e-4f);
+    }
+    unchanged();
+    {
+        receipt=publish();
+        auto wall=std::make_shared<host::Poses>();
+        wall->actor=42;wall->dimension=3;wall->tick=8;
+        wall->current=wall->previous=receipt->current;
+        wall->wall.advance(5,0.f,0.f,0.f,-90.f);
+        host::frames[1].store(wall);
+        Scope draw(nullptr,&player);
+        draw.apply(*component,joints);
+        assert(std::abs(raw(rig::Root)[4]+90.f)<1.e-4f);
+        assert(std::abs(raw(rig::Head)[4]-90.f)<1.e-4f);
+    }
+    unchanged();
+    receipt=publish();
+    camera::hidden=true;
+    {
+        Scope draw(nullptr,&player);
+        draw.apply(*component,joints);
+        for (size_t i=6;i<9;++i) assert(raw(rig::Root)[i]==0.f);
+    }
+    camera::hidden=false;
+    unchanged();
+    {
+        Scope draw(nullptr,&player);
+        draw.apply(*component,joints);
+        auto prior=face::submissions;
+        params.mBaseActorRenderContext=nullptr;
+        draw.submitFace();
+        assert(face::submissions==prior);
+        params.mBaseActorRenderContext=&render;
+        draw.submitFace();
+        assert(face::submissions==prior+1);
+        ++generation;
+        draw.submitFace();
+        assert(face::submissions==prior+1);
+    }
+    unchanged();
+    {
+        auto prior=face::submissions;
+        map.otherBuckets=true;
+        assert(map.find(fixtures::hierarchy)==map.end());
+        Scope draw(&render,nullptr);
+        draw.apply(*component,joints);
+        assert(draw.edits.size()==1 && std::abs(raw(rig::LeftArm)[3]-45.f)<1.e-4f);
+        BoneMap replacement;
+        replacement[fixtures::hierarchy+9]=joints;
+        replacement[fixtures::hierarchy].resize(joints.size()-1);
+        component->mBoneOrientations=&replacement;
+        draw.submitFace();
+        assert(face::submissions==prior);
+        component->mBoneOrientations=&map;
+        auto& headName=names[layout.index[rig::Head]].text;
+        auto saved=headName;headName="hat";
+        draw.submitFace();
+        assert(face::submissions==prior);
+        headName=saved;
+        draw.submitFace();
+        assert(face::submissions==prior+1);
+    }
+    map.otherBuckets=false;
+    unchanged();
+    {
+        Pose pose;
+        auto stale=host::lookup({1,42,8,3,.5f},pose);
+        assert(stale);
+        receipt=publish();
+        stale->store(true);
+        assert(!receipt->applied.load() && !flags());
+        Scope draw(nullptr,&player);
+        ++generation;
+        draw.apply(*component,joints);
+        unchanged();assert(!flags());
+    }
+    host::frames[1].store(nullptr);
+    host::views.reset();
+}
+} // namespace body
+} // namespace punchy_moves
+
+int main() {
+    for (auto input:fixtures::skeletons()) punchy_moves::body::exercise(std::move(input));
+    std::cout<<"PASS 8 body rigs, render exclusions, ownership, nested refresh, face dispatch and restoration\n";
+}

@@ -1,0 +1,225 @@
+#pragma once
+#include "MovesBody.h"
+#include <span>
+#include <string_view>
+
+namespace punchy_moves::body::rig {
+using Raw = std::array<float,9>;
+struct Node {
+    std::string_view name;
+    int parent{}, hierarchy{-1};
+    Raw rest{}, live{};
+};
+enum class Kind { None, Stock, Epic };
+enum Part : std::size_t {
+    Root, Waist, Body, Head, RightArm, LeftArm, RightLeg, LeftLeg, RightItem, LeftItem,
+    RightForearm, LeftForearm, RightShin, LeftShin, Count
+};
+constexpr std::array<std::string_view,Count> names{
+    "root","waist","body","head","rightarm","leftarm","rightleg","leftleg",
+    "rightitem","leftitem","rightforearm","leftforearm","rightshin","leftshin"
+};
+static_assert(size_t(Bone::LeftItem)==LeftItem && bones==RightForearm);
+struct Layout {
+    Kind kind{};
+    std::array<int,Count> index{};
+    bool narrow{};
+};
+struct Result {
+    Layout layout;
+    std::array<Raw,Count> target{};
+    std::bitset<Count> write{};
+};
+inline bool same(std::string_view a, std::string_view b) {
+    if (a.size()!=b.size()) return false;
+    for (size_t i=0;i<a.size();++i) {
+        char c=a[i];
+        if (c>='A' && c<='Z') c=char(c+'a'-'A');
+        if (c!=b[i]) return false;
+    }
+    return true;
+}
+inline int parent(Part part,Kind kind) {
+    switch (part) {
+    case Root: return -1;
+    case Waist: case RightLeg: case LeftLeg: return Root;
+    case Body: return Waist;
+    case Head: case RightArm: case LeftArm: return Body;
+    case RightItem: return int(kind==Kind::Epic ? RightForearm : RightArm);
+    case LeftItem: return int(kind==Kind::Epic ? LeftForearm : LeftArm);
+    case RightForearm: return RightArm;
+    case LeftForearm: return LeftArm;
+    case RightShin: return RightLeg;
+    case LeftShin: return LeftLeg;
+    default: return -1;
+    }
+}
+inline Vector offset(Part part,Kind kind,bool narrow,size_t count) {
+    double side=(part==RightArm || part==RightItem || part==RightLeg) ? -1. : 1.;
+    bool epic=kind==Kind::Epic;
+    switch (part) {
+    case Root: return {0.,-24.,0.};
+    case Waist: return epic ? Vector{0.,13.02355,-.01514} : Vector{0.,12.,0.};
+    case Body: return epic ? Vector{0.,10.97645,.01514} : Vector{0.,12.,0.};
+    case Head: return {};
+    case RightArm: case LeftArm:
+        return epic ? Vector{6.*side,-1.70317,-.01514} : Vector{5.*side,narrow?-2.5:-2.,0.};
+    case RightLeg: case LeftLeg:
+        return epic ? Vector{side*1.9,12.17826,-.01533} : Vector{side*1.9,12.,0.};
+    case RightItem: case LeftItem:
+        return epic ? Vector{0.,-4.33925,.48} : Vector{side,-7.,count==17?1.:0.};
+    case RightForearm: case LeftForearm: return {0.,-4.8,0.};
+    case RightShin: case LeftShin: return {0.,-5.99552,0.};
+    default: return {};
+    }
+}
+inline Layout identify(std::span<Node const> input,int hierarchy) {
+    auto count=input.size();
+    Kind kind = count==75 ? Kind::Epic :
+                (count==17 || count==22 || count==26) ? Kind::Stock : Kind::None;
+    if (kind==Kind::None || hierarchy<0) return {};
+    Layout layout;
+    layout.kind=kind;
+    layout.index.fill(-1);
+    for (size_t i=0;i<count;++i) {
+        auto const& node=input[i];
+        for (size_t j=0;j<Count;++j) if (same(node.name,names[j])) {
+            if (layout.index[j]>=0 || (kind==Kind::Stock && j>=RightForearm)) return {};
+            layout.index[j]=static_cast<int>(i);
+            if (j==RightArm && kind==Kind::Stock && std::abs(node.rest[1]+2.5f)<.002f) layout.narrow=true;
+            break;
+        }
+    }
+    size_t n=kind==Kind::Epic ? Count : size_t(RightForearm);
+    for (size_t i=0;i<n;++i) {
+        int idx=layout.index[i];
+        if (idx<0) return {};
+        auto const& node=input[size_t(idx)];
+        auto p=parent(Part(i),kind);
+        int expected=p<0?-1:layout.index[size_t(p)];
+        // -2 indicates the parent is still unresolved. Accept only a known
+        // hierarchy with its complete rest signature in that case.
+        if (node.parent!=-2 && node.parent!=expected) return {};
+        if (node.hierarchy!=-1 && node.hierarchy!=hierarchy) return {};
+        auto anchor=offset(Part(i),kind,layout.narrow,count);
+        for (size_t j=0;j<9;++j) {
+            double value=j<3 ? anchor[j] : j<6 ? 0. : 1.;
+            if (!std::isfinite(node.rest[j]) || !std::isfinite(node.live[j]) ||
+                std::abs(value-node.rest[j])>.002) return {};
+        }
+    }
+    return layout;
+}
+
+struct Transform {
+    Vector pos{};
+    rotation::Q rot{};
+    Vector scale{1.,1.,1.};
+};
+inline Transform read(Raw const& v) {
+    return {{v[0],-v[1],v[2]},rotation::quat({v[3],v[4],v[5]}),{v[6],v[7],v[8]}};
+}
+inline Raw encode(Transform const& value) {
+    auto r=rotation::angles(value.rot);
+    return {float(value.pos[0]),float(-value.pos[1]),float(value.pos[2]),float(r[0]),float(r[1]),float(r[2]),
+            float(value.scale[0]),float(value.scale[1]),float(value.scale[2])};
+}
+inline Transform chain(Transform const& parentPose,Transform local) {
+    for (size_t i=0;i<3;++i) {
+        local.pos[i]*=parentPose.scale[i];
+        local.scale[i]*=parentPose.scale[i];
+    }
+    local.pos=rotation::transform(parentPose.rot,local.pos);
+    for (size_t i=0;i<3;++i) local.pos[i]+=parentPose.pos[i];
+    local.rot=rotation::multiply(parentPose.rot,local.rot);
+    return local;
+}
+inline bool relative(Transform const& parentPose, Transform& world) {
+    auto inverse=rotation::inverse(parentPose.rot);
+    for (size_t i=0;i<3;++i) world.pos[i]-=parentPose.pos[i];
+    world.pos=rotation::transform(inverse,world.pos);
+    world.rot=rotation::multiply(inverse,world.rot);
+    for (size_t i=0;i<3;++i) {
+        if (std::abs(parentPose.scale[i])<1.e-7) return false;
+        world.pos[i]/=parentPose.scale[i];
+        world.scale[i]/=parentPose.scale[i];
+    }
+    return true;
+}
+inline bool has(Pose const& p,Part part) {
+    auto k=size_t(part)*3;
+    return p.authored[k] || p.authored[k+1] || p.authored[k+2];
+}
+inline Transform delta(Pose const& p,Part part) {
+    size_t i=3*size_t(part);
+    Transform out;
+    if (p.authored[i]) { out.pos=p.value[i];out.pos[1]*=-1.; }
+    if (p.authored[i+1]) out.rot=rotation::quat(p.value[i+1]);
+    if (p.authored[i+2]) out.scale=p.value[i+2];
+    return out;
+}
+
+// Java's skinned body, head and arms are siblings. Bedrock nests head
+// and arms under body. Solve for the local pose exactly once to avoid
+// inheriting the torso motion twice. All calculations use model pixels.
+inline Result solve(std::span<Node const> input,int hierarchy,Pose const& pose,bool preserveSockets) {
+    auto layout=identify(input,hierarchy);
+    if (!pose.authored.any() || layout.kind==Kind::None || has(pose,Waist)) return {};
+    for (size_t i=0;i<slots;++i) if (pose.authored[i]) {
+        double limit=i%3==0 ? 128. : i%3==1 ? 36000. : 16.;
+        for (auto value:pose.value[i])
+            if (!std::isfinite(value) || std::abs(value)>limit) return {};
+    }
+    auto node=[&](Part p)->Node const& {return input[size_t(layout.index[p])];};
+    auto rest=[&](Part p) {return read(node(p).rest);};
+    Result r;
+    r.layout=layout;
+    auto write=[&](Part part,Transform const& value) {
+        auto target=encode(value);
+        auto const& before=node(part).live;
+        // Preserve downstream hide masks, including a mask applied first.
+        for (size_t i=6;i<9;++i) if (std::abs(before[i])<1.e-5f) target[i]=before[i];
+        r.target[part]=target;
+        r.write.set(part);
+    };
+    if (has(pose,Root)) write(Root,chain(delta(pose,Root),rest(Root)));
+    bool upper=has(pose,Body)||has(pose,Head)||has(pose,RightArm)||has(pose,LeftArm);
+    if (upper) {
+        auto upperPose=delta(pose,Body);
+        auto waist=rest(Waist), body=rest(Body);
+        // In the articulated rig the abdomen hangs from the actual waist.
+        // Give it the same torso transform around the body pivot.
+        if (layout.kind==Kind::Epic) {
+            auto pivot=body.pos;
+            for (double& x : pivot) x=-x;
+            auto adjusted=chain(upperPose,Transform{pivot});
+            for (size_t i=0;i<3;++i) adjusted.pos[i]+=waist.pos[i]+body.pos[i];
+            waist=adjusted;
+        } else body=chain(body,upperPose);
+        write(Waist,waist); write(Body,body);
+        for (auto p:{Head,RightArm,LeftArm}) {
+            auto target=chain(rest(p),delta(pose,p));
+            if (p==Head) {
+                auto look=read(node(Head).live).rot;
+                target.rot=rotation::multiply(look,target.rot);
+            }
+            if (!relative(upperPose,target)) return {};
+            write(p,target);
+        }
+        if (layout.kind==Kind::Epic) for (auto p:{RightForearm,LeftForearm}) write(p,rest(p));
+    }
+    for (auto p:{RightLeg,LeftLeg}) if (has(pose,p)) {
+        write(p,chain(rest(p),delta(pose,p)));
+        if (layout.kind==Kind::Epic) {
+            auto shin=p==RightLeg?RightShin:LeftShin;
+            write(shin,rest(shin));
+        }
+    }
+    if (!preserveSockets) for (auto p:{RightItem,LeftItem}) if (has(pose,p)) {
+        write(p,chain(rest(p),delta(pose,p)));
+    }
+    for (size_t i=0;i<Count;++i) if (r.write[i])
+        for (float v:r.target[i]) if (!std::isfinite(v) || std::abs(v)>65536.f) return {};
+    return r;
+}
+} // namespace punchy_moves::body::rig

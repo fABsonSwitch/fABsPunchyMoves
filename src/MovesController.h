@@ -1,0 +1,284 @@
+#pragma once
+#include "MovesMotion.h"
+#include "MovesEquipment.h"
+#include "MovesSurface.h"
+#include "MovesAmbient.h"
+
+namespace punchy_moves {
+namespace movement {
+
+struct ItemDriver {
+    Player held, actions, reactions, greetings;
+    EquipmentDriver equipment;
+    SurfaceDriver surface;
+    AmbientDriver ambient;
+    std::string sustained;
+    size_t variant{};
+    unsigned useTicks{};
+    bool mapView{}, fishing{};
+    double charge{20.},minimum{3.},maceHeight{3.},maceSmash{1.5};
+
+    static Document const* group(Bundle const& b,Sample const& s) {
+        return detail::find(b.compat.at("item_groups"),s.group);
+    }
+    static bool defines(Document const* g,char const* id) {
+        auto a=g?detail::find(*g,"animations"):nullptr;
+        return a && a->contains(id);
+    }
+    static Request request(Sample const& s,std::string verb,std::string phase={}) {
+        return {s.group.empty() && !s.item.empty() && s.item!="minecraft:air" ? "DEFAULT" : s.group,
+                std::move(verb),s.left?Hand::Left:Hand::Right,s.occupied,0,std::move(phase)};
+    }
+    static bool drink(std::string const& id) {
+        return id.ends_with("potion") || id.ends_with("milk_bucket") || id.ends_with("honey_bottle");
+    }
+    static std::optional<Action> greeting(Bundle const& b,std::string const& id) {
+        if (auto a=emote(b,id)) return a;
+        // Accept exact animation names only when listed by the wheel.
+        for (auto const& e:b.compat.at("emotes").at("entries"))
+            if (e.at("animation")==id) return emote(b,e.at("id").get_ref<std::string const&>());
+        return {};
+    }
+    void setHeld(Bundle const& b,Sample const& s,bool first,bool change) {
+        auto g=group(b,s);
+        if (change || first) {
+            auto seq=g?detail::find(*g,"sequence"):nullptr;
+            charge=seq?detail::setting(*seq,"charge_ticks",20.):20.;
+            minimum=seq?detail::setting(*seq,"minimum_charge_ticks",3.):3.;
+            maceHeight=seq?detail::setting(*seq,"charge_height",3.):3.;
+            maceSmash=seq?detail::setting(*seq,"smash_distance",1.5):1.5;
+            actions.reset(); sustained.clear();
+            variant=useTicks=0;
+            mapView=false;
+            fishing=s.fishing;
+        }
+        held.stop(Priority::Idle,.12);
+        auto playHeld=[&](Request const& req) {
+            auto a=action(b,req);
+            if (!a) return;
+            if (!first && !a->fade) a->fade=.12;
+            if (a->clip->loop==Loop::Once) a->holdLast=true;
+            held.play(*a,Priority::Idle);
+        };
+        if (s.group=="CROSSBOW") playHeld(request(s,"crossbow",s.charged?"charged":"idle"));
+        else if (defines(g,"pose")) playHeld(request(s,"pose"));
+        else if (defines(g,"idle")) playHeld(request(s,"idle"));
+        if (change && !equipment.swap && (!s.item.empty() || g) && s.item!="minecraft:air") {
+            auto verb=defines(g,"equip")?"equip":defines(g,"item_change")?"item_change":"hand_in";
+            if (auto intro=action(b,request(s,verb))) {
+                if (intro->fade<=0.) intro->fade=.12;
+                actions.play(*intro,Priority::Item);
+            }
+        }
+    }
+    bool begin(Bundle const& b,Request const& req,bool sustain=false) {
+        std::string family=req.group+"/"+req.action+"/"+req.phase;
+        if (sustain && family==sustained && actions.current()) return true;
+        auto a=action(b,req);
+        if (!a) return false;
+        if (a->fade<=0.) a->fade=.1;
+        if (!actions.play(*a,Priority::Item)) return false;
+        sustained=sustain ? std::move(family) : std::string{};
+        return true;
+    }
+    void route(Bundle const& b,Sample const& s,Sample const& prev,ControllerState const& st,
+               bool first,bool change) {
+        bool same=!first && !change;
+        bool use=s.usingItem || s.shield;
+        bool wasUse=same && (prev.usingItem || prev.shield);
+        unsigned previous=useTicks;
+        useTicks=use?std::min(100000u,useTicks+1u):0u;
+        auto const& g=s.group;
+        auto const& phase=s.phase;
+        bool changedPhase=!phase.empty() && (!same || phase!=prev.phase);
+        bool engaged=false;
+        auto sustain=[&](char const* verb,std::string const& part={}) {
+            engaged=begin(b,request(s,verb,part),true);
+        };
+        auto trigger=[&](char const* verb,std::string const& part={}) {
+            return begin(b,request(s,verb,part));
+        };
+        if (g=="MAP") {
+            auto groupDoc=group(b,s);
+            auto anim=groupDoc?detail::find(*groupDoc,"animations"):nullptr;
+            auto map=anim?detail::find(*anim,"map_view"):nullptr;
+            double enter=map?detail::setting(*map,"look_down_enter",55.):55.;
+            double exit=map?detail::setting(*map,"look_down_exit",18.):18.;
+            mapView=use || s.pitch>=(mapView?exit:enter);
+        }
+        // Phase overrides are optional. An explicit release must be an edge
+        // so a held network state never replays it on every render.
+        if (!s.instant.group.empty() && s.instant.group!="FIREWORK") {
+            // The matching stack can already be empty or a different bucket.
+            // Use the accepted source hand without changing the selected item.
+            begin(b,{s.instant.group,"use",s.instant.left?Hand::Left:Hand::Right,s.instant.occupied});
+        } else if (changedPhase && (phase=="release" || phase=="shoot" || phase=="slam" ||
+             phase=="cast" || phase=="reel" || phase=="shield_break" || phase=="shield_hit" || phase=="attack")) {
+            if (g=="CROSSBOW") trigger("crossbow",phase);
+            else if (g=="SPEAR" && phase=="attack") trigger("spear","attack");
+            else trigger(phase.c_str());
+        } else if (g=="CROSSBOW" && ((s.attack && s.charged) || (same && prev.charged && !s.charged))) {
+            trigger("crossbow","shoot");
+        } else if (g=="SPEAR" && ((wasUse && !use) || (s.attack && use))) {
+            trigger("spear","attack");
+        } else if (g=="BOW" || g=="TRIDENT") {
+            if (wasUse && !use && previous>=minimum) trigger("release");
+            else if (use) sustain(g=="BOW" && (useTicks>=charge || phase=="hold")?"hold":"charge");
+            else if (s.attack && !s.mining) trigger("attack");
+        } else if (s.shield || (g=="SHIELD" && use)) {
+            auto shield=request(s,"use_item");
+            shield.group="SHIELD";
+            engaged=begin(b,shield,true);
+        } else if (g=="CROSSBOW" && use) {
+            sustain("crossbow",s.charged || phase=="charge_idle"?"charge_idle":"charge");
+        } else if (g=="SPEAR" && use) {
+            sustain("spear","charge");
+        } else if (g=="MACE" && s.attack && std::max(st.descent,s.fallDistance)>=maceSmash) {
+            trigger("slam");
+        } else if (g=="MACE" && !s.grounded && st.descent>=maceHeight &&
+                   (!actions.current() || !actions.current()->id.starts_with("mace_slam"))) {
+            sustain("charge");
+        } else if (g=="SPYGLASS" && use) {
+            sustain("spyglass_use");
+        } else if (g=="MAP" && mapView) {
+            sustain("map_view");
+        } else if (g=="CONSUMABLE" && use) {
+            sustain(phase=="drinking" || (phase!="eating" && drink(s.item))?"drinking":"eating");
+        } else if (g=="FISHING_ROD" && use && !wasUse) {
+            if (trigger(fishing?"reel":"cast")) fishing=!fishing;
+        } else if (g=="FISHING_ROD" && (s.fishing || fishing || phase=="fishing") &&
+                   (!actions.current() || !sustained.empty())) {
+            sustain("fishing");
+        } else if (use && !wasUse && defines(group(b,s),"use")) {
+            trigger("use");
+        } else if (s.mining) {
+            sustain("mining");
+        } else if (s.attack) {
+            auto hit=request(s,"attack");
+            hit.variant=variant;
+            if (begin(b,hit)) ++variant;
+        } else if (use && !wasUse && !g.empty() && !defines(group(b,s),"use")) {
+            trigger("interact");
+        }
+        if (!engaged && !sustained.empty()) {
+            actions.stop(Priority::Item,.15);
+            sustained.clear();
+        }
+        if (s.brokenShield) {
+            Request hit{"SHIELD","shield_break",s.brokenLeft?Hand::Left:Hand::Right};
+            if (auto a=action(b,hit)) reactions.play(*a,Priority::Reaction,true);
+        } else if (s.hurt && !(reactions.current() && reactions.current()->id.starts_with("shield_break"))) {
+            auto hit=request(s,s.hurtBackward?"hurt_backward":"hurt_forward");
+            if (s.shield || (s.usingItem && s.group=="SHIELD")) {
+                hit.group="SHIELD"; hit.action="shield_hit";
+            }
+            if (auto a=action(b,hit)) {
+                if (a->fade<=0.) a->fade=.06;
+                reactions.play(*a,Priority::Reaction);
+            }
+        }
+    }
+    Pose tick(Bundle const& b,Sample const& s,Sample const& prev,ControllerState& state,Pose base,bool first) {
+        equipment.begin(b,s,prev,first,state);
+        bool change=!first && (s.item!=prev.item || s.group!=prev.group || s.left!=prev.left);
+        if (first || change || s.occupied!=prev.occupied || (s.group=="CROSSBOW" && s.charged!=prev.charged))
+            setHeld(b,s,first,change);
+        route(b,s,prev,state,first,change);
+        EmoteContext ctx{};
+        ctx.onGround=s.grounded;
+        ctx.spectator=s.spectator;
+        ctx.airborne=!s.grounded || s.flying || s.gliding || !s.riding.empty();
+        ctx.climbing=s.climbing;
+        ctx.crawling=s.crawling;
+        ctx.diving=s.swimming;
+        surface.advance(s,state);
+        ctx.shallowWater=s.underwater || surface.water;
+        ctx.fence=s.fence;
+        ctx.displacement=std::hypot(s.forward,s.right);
+        ctx.directionMagnitude=std::abs(s.directionMagnitude);
+        ctx.usingItem=s.usingItem;
+        ctx.shielding=s.shield;
+        ctx.attack=s.attack;
+        ctx.mining=s.mining;
+        ctx.swinging=actions.current()!=nullptr;
+        ctx.hurt=s.hurt || reactions.current();
+        ctx.equippingArmor=equipment.armor.current() || equipment.helmet.current();
+        ctx.changingItem=change || equipment.swap || equipment.left.current() || equipment.right.current();
+        ctx.runTransition=!state.transition.empty();
+        ambient.tick(Rules(b),s,prev,ctx,state,base,first,!s.emote.empty() || greetings.current());
+        if (!s.emote.empty()) if (auto a=greeting(b,s.emote)) greetings.trigger(*a,ctx);
+        base=greetings.update(base,dt,ctx.eligible()?Motion::Standing:state.motion,ctx);
+        base=equipment.hands(base,state.motion);
+        base=held.update(base,dt,state.motion);
+        surface.apply(b,base);
+        auto clip=actions.current();
+        double step=dt;
+        // Java controls the lifespan of a layer independently of the file's
+        // loop flag. Pin sustained uses, including a long shield block. Cut
+        // loop-tagged hand-in and shot actions at their first boundary.
+        if (clip && !sustained.empty() && clip->loop==Loop::Once)
+            step=std::clamp(length(*clip)-actions.time()-1.e-7,0.,dt);
+        if (clip && sustained.empty() && clip->loop!=Loop::Once && actions.time()+dt>=length(*clip))
+            actions.stop(Priority::Item,.12);
+        base=actions.update(base,step,state.motion);
+        base=reactions.update(base,dt,state.motion);
+        base=equipment.worn(base,state.motion);
+        state.equipment=equipment.active();
+        state.item=name(actions.current());
+        state.held=name(held.current());
+        state.reaction=name(reactions.current());
+        state.emote=name(greetings.current());
+        return base;
+    }
+};
+} // namespace movement
+
+// One instance per player. The bundle must stay alive and immutable until
+// reset. Multiple skeleton or attachment passes share a single tick sample.
+class Controller {
+    Bundle const* source{};
+    movement::MotionDriver driver;
+    movement::ItemDriver items;
+    ControllerState status;
+    Sample last;
+    Pose previous,current;
+
+    void tick(Bundle const& b,Sample const& s) {
+        bool first=!source;
+        auto base=driver.tick(movement::Rules(b),s,status,first);
+        previous=current;
+        current=items.tick(b,s,last,status,base,first);
+        if (first) previous=current;
+        last=s; source=&b;
+        ++status.steps;
+    }
+public:
+    void reset() { *this=Controller{}; }
+    ControllerState const& state() const noexcept { return status; }
+    // An input event belongs to a simulation step. A repeated render or
+    // duplicate player callback within the current tick cannot consume it.
+    bool advances(Bundle const& b,Sample const& s) const noexcept {
+        return source!=&b || s.actor!=last.actor || s.dimension!=last.dimension || s.tick!=last.tick;
+    }
+    Pose pose(Bundle const& b,Sample const& s,float partial) {
+        if (s.foreign || s.spectator || !std::isfinite(s.forward) || !std::isfinite(s.right) ||
+            !std::isfinite(s.vertical) || !std::isfinite(s.fallDistance) || !std::isfinite(s.projectedFall) ||
+            !std::isfinite(s.pitch) || !std::isfinite(s.useSpeed) || !std::isfinite(s.directionMagnitude)) {
+            if (source) reset();
+            return {};
+        }
+        auto delta=std::int64_t(s.tick)-last.tick;
+        if (source && (source!=&b || s.actor!=last.actor || s.dimension!=last.dimension || delta<0 || delta>4))
+            reset();
+        if (source && delta>1) {
+            auto gap=last;
+            gap.emote.clear();
+            gap.attack=gap.hurt=gap.brokenShield=false;
+            gap.instant={};
+            for (std::int64_t i=1;i<delta;++i) { ++gap.tick; tick(b,gap); }
+        }
+        if (!source || delta>0) tick(b,s);
+        return mix(previous,current,std::isfinite(partial)?detail::fraction(partial):1.);
+    }
+};
+} // namespace punchy_moves

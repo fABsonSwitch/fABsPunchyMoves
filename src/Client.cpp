@@ -1,0 +1,286 @@
+#include "MovesBody.h"
+#include "MovesClimb.h"
+#include "MovesTurn.h"
+#include "MovesCamera.h"
+#include "MovesFaceRender.h"
+#include "MovesCapture.h"
+#include "MovesConfig.h"
+#include "MovesController.h"
+#include "MovesEditor.h"
+#include "MovesDiagnostics.h"
+#include "MovesEmotes.h"
+#include "ll/api/event/EventBus.h"
+#include "ll/api/event/client/ClientExitLevelEvent.h"
+#include "ll/api/event/input/KeyInputEvent.h"
+#include "ll/api/memory/Hook.h"
+#include "ll/api/mod/NativeMod.h"
+#include "ll/api/mod/RegisterHelper.h"
+#include "mc/client/game/IClientInstance.h"
+#include "mc/client/options/IOptionRegistry.h"
+#include "mc/client/input/KeyboardRemappingLayout.h"
+#include "mc/client/player/LocalPlayer.h"
+#include "mc/deps/input/HIDController.h"
+#include "mc/legacy/ActorRuntimeID.h"
+#include <Windows.h>
+#include <atomic>
+#include <bit>
+#include <fstream>
+#include <mutex>
+
+namespace punchy_moves {
+namespace {
+struct Poses {
+    std::uint64_t actor{};
+    int tick{},dimension{};
+    mutable std::atomic_bool applied{};
+    Pose previous,current;
+    climb::State wall;
+    turn::Steps step;
+};
+constexpr unsigned slots=4;
+std::array<Controller,slots> controllers;
+std::array<std::atomic<std::shared_ptr<Poses const>>,slots> frames;
+std::array<std::atomic_bool,256> held{};
+std::atomic_bool running{},acceptKeys{},reported{},fullKeyboard{};
+std::atomic_uint pending{};
+std::shared_ptr<Bundle const> pack;
+std::mutex simulation;
+ViewTable<slots> views;
+
+ModeSignal epicState() {
+    HMODULE mod{};
+    if (!GetModuleHandleExW(0,L"fABsEpicFight.dll",&mod)) return ModeSignal::Absent;
+    auto query=std::bit_cast<int(*)()>(GetProcAddress(mod,"EpicFight_InCombatV1"));
+    auto signal=!query?ModeSignal::Unknown:query()==0?ModeSignal::Build:ModeSignal::Combat;
+    FreeLibrary(mod);
+    return signal;
+}
+body::Receipt lookup(body::Frame const& f,Pose& result) noexcept {
+    if (f.slot>=slots || !running) return {};
+    auto p=frames[f.slot].load();
+#ifdef PUNCHY_MOVES_TRACE
+    if (p && p->tick!=f.tick && MOVES_STEP(14)<=6)
+        trace::write("Tick difference",p->tick,f.tick,p->actor,f.actor);
+#endif
+    if (!p || p->actor!=f.actor || p->tick!=f.tick || p->dimension!=f.dimension) return {};
+    result=mix(p->previous,p->current,f.alpha);
+    // An old draw must never claim ownership of a newer actor or tick.
+    if (!result.authored.any()) return {};
+    if (f.turn) *f.turn=p->wall.offset(f.alpha)+p->step.offset(f.alpha);
+    return {p,&p->applied};
+}
+void clear() {
+    std::lock_guard guard(simulation);
+    acceptKeys=false;
+    fullKeyboard=false;
+    pending=0;
+    for (auto& k:held) k=false;
+    for (auto& f:frames) f.store(nullptr);
+    for (auto& c:controllers) c.reset();
+    views.reset();
+    body::reset();
+    resetCapture();
+    camera::reset();
+    face::reset();
+    emotes::reset();
+    editor::reset();
+}
+void keyInput(ll::event::KeyInputEvent& e) {
+    if (!running) return;
+    int code=e.keyCode();
+    if (code<=0 || code>=int(held.size())) return;
+    bool down=e.isDown(), repeated=held[code].exchange(down);
+    auto cfg=settings::read();
+    if (down && (e.isCancelled() || e.controller().mTextboxIsFocused)) return;
+    if (editor::key(code,down,cfg->keys[settings::Edit]) ||
+        emotes::key(code,down,cfg->keys[settings::Wheel])) {
+        // Movement may have started before this modal opened. Keep key
+        // releases available to the client so the input can return to idle.
+        if (down) e.cancel();
+        return;
+    }
+    if (!down ||
+        !acceptKeys || !cfg->enabled || editor::visible() || emotes::visible()) return;
+    if (code==VK_F5) {
+        if (!repeated) camera::vanillaPerspective(0);
+        return;
+    }
+    for (int m:{VK_CONTROL,VK_MENU,VK_SHIFT,VK_LWIN,VK_RWIN})
+        if ((GetKeyState(m) | GetAsyncKeyState(m)) & 0x8000) return;
+    auto action=cfg->action(code,fullKeyboard.load());
+    if (action==settings::Count) return;
+    if (!repeated) pending.fetch_or(1u<<action);
+    e.cancel();
+}
+void handle(unsigned bits,settings::Config const& cfg) {
+    if (bits & (1u<<settings::Edit)) { editor::request();return; }
+    if (bits & (1u<<settings::Wheel)) { emotes::request();return; }
+    if (bits & (1u<<settings::Shoulder)) {
+        if (auto on=camera::toggle(0)) {
+            auto next=cfg.camera;
+            next.enabled=*on;
+            settings::update(next);
+        }
+    }
+    if (bits & (1u<<settings::Free)) camera::toggleFreeCamera(0);
+    for (std::size_t k=settings::Hello;k<settings::Count;++k)
+        if (bits & (1u<<k)) emotes::trigger(*pack,k-settings::Hello);
+}
+bool keyboardLook(::IOptionRegistry const& options) {
+    auto layout=options.getCurrentKeyboardRemapping();
+    return layout && layout->mKeyboardType==::KeyboardType::FullKeyboard;
+}
+void advance(LocalPlayer& player) {
+    std::lock_guard guard(simulation);
+    if (!running || !pack) return;
+    auto slot=unsigned(player.getClientSubId());
+    if (slot>=slots) return;
+    auto cfg=settings::read();
+    auto mode=epicState();
+    IClientInstance& client=player.mClient;
+    bool usable=cfg->enabled && player.hasRuntimeID() && player.isAlive() && !player.isSpectator()
+        && (mode==ModeSignal::Build || mode==ModeSignal::Absent);
+    bool focus=usable && client.getMouseGrabbed() && client.isInGameInputEnabled();
+    std::optional<camera::Settings> preview;
+    if (slot==0) {
+        fullKeyboard=focus && cfg->hasLookKey() && keyboardLook(client.getOptions());
+        acceptKeys=focus;
+        auto bits=pending.exchange(0);
+        if (bits && focus && !editor::visible() && !emotes::visible()) {
+            handle(bits,*cfg);
+            cfg=settings::read();
+        }
+        editor::Shortcuts shortcuts;
+        if ((bits & (1u<<settings::Edit)) || editor::visible())
+            for (std::size_t i=0;i<settings::Count;++i) shortcuts.push_back({settings::labels[i],cfg->keys[i]});
+        editor::tick(player,cfg->camera,usable,shortcuts);
+        if (auto saved=editor::take()) {
+            settings::update(*saved);
+            cfg=settings::read();
+        }
+        preview=editor::preview();
+        emotes::Bindings bindings{};
+        std::copy_n(cfg->keys.begin()+settings::Hello,bindings.size(),bindings.begin());
+        emotes::tick(player,*pack,usable,bindings);
+    }
+    auto s=capture(player,*pack);
+    s.foreign=!usable;
+    face::publish(slot,player,s);
+    if (slot==0 && usable && controllers[slot].advances(*pack,s)) s.emote=emotes::take();
+    camera::publish(slot,player,s,preview.value_or(cfg->camera),mode,focus || preview.has_value());
+    auto& c=controllers[slot];
+    bool present=false;
+    if (usable) {
+        auto next=std::make_shared<Poses>();
+        next->actor=s.actor; next->tick=s.tick; next->dimension=s.dimension;
+        next->previous=c.pose(*pack,s,0.f);
+        next->current=c.pose(*pack,s,1.f);
+        if (s.riding.empty()) {
+            auto old=frames[slot].load();
+            bool resume=old && old->actor==s.actor && old->dimension==s.dimension && old->tick<=s.tick;
+            int elapsed=resume?int(std::min<std::int64_t>(5,std::int64_t(s.tick)-old->tick)):1;
+            bool lock=preview.value_or(cfg->camera).ladderBodyLock && s.climbing;
+            next->wall=climb::sample(player,resume?old->wall:climb::State{},elapsed,lock);
+            if (!next->wall.active() && !next->wall.previous) {
+                if (resume) next->step=old->step;
+                next->step.advance(*pack,s,c.state(),player.getInterpolatedBodyRot(1.f),player.getRotation().y,
+                    camera::orbiting(slot,s.actor,s.tick),next->previous,next->current);
+            }
+        }
+        present=next->previous.authored.any() || next->current.authored.any();
+        frames[slot].store(std::move(next));
+    } else {
+        if (frames[slot].exchange(nullptr)) c.reset();
+    }
+    views.publish(slot,{s.actor,s.tick,mode,cfg->enabled,usable,present,false});
+#ifdef PUNCHY_MOVES_TRACE
+    if (slot==0 && (s.tick%50==0 || !s.emote.empty() || (s.tick%6==0 && !c.state().emote.empty()))) {
+        trace::counts();
+        trace::write("Update",s.tick,s.actor,s.item,s.group,usable,present,s.grounded,s.flying,s.hurt,s.usingItem,
+                     "requested",s.emote,"active",c.state().emote,"base",c.state().locomotion,
+                     "transition",c.state().transition,"action",c.state().item);
+    }
+#endif
+    if (slot==0 && (s.tick%200==0 || !s.emote.empty())) {
+        auto stat=body::stats();
+        ll::mod::NativeMod::current()->getLogger().debug(
+            "Body frames stock={} jointed={} unsupported={} foreign={} sockets={} preserved={} emote={}",
+            stat.stock,stat.epic,stat.rejected,stat.foreign,stat.socketWrites,stat.socketPasses,s.emote);
+    }
+}
+LL_TYPE_INSTANCE_HOOK(PlayerTick,ll::memory::HookPriority::Normal,LocalPlayer,&LocalPlayer::$normalTick,void) {
+    origin();
+    if (!running) return;
+    try { advance(*this); }
+    catch (...) {
+        clear();
+        if (!reported.exchange(true))
+            ll::mod::NativeMod::current()->getLogger().error("Player update failed. Returned control to the native renderer.");
+    }
+}
+} // namespace
+
+extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_ViewV1(std::uint32_t slot,std::uint64_t actor,int tick) noexcept {
+    if (!running || slot>=frames.size()) return 0;
+    auto result=views.query(slot,actor,tick);
+    auto poses=frames[slot].load();
+    if (!poses || poses->actor!=actor || poses->tick!=tick || !poses->applied.load()) result&=~1u;
+    return camera::applied(slot,actor,tick) ? result|2u : result;
+}
+
+class Mod {
+    bool tick{},configured{},capturing{},cameraOn{},wheel{},editing{},render{};
+    ll::event::ListenerPtr keys,exitLevel;
+public:
+    static Mod& instance() { static Mod mod;return mod; }
+    bool load() { return true; }
+    bool enable() {
+        auto& mod=*ll::mod::NativeMod::current();
+        try {
+            auto dir=mod.getConfigDir();
+            auto file=dir/"animations.bundle";
+            auto size=std::filesystem::file_size(file);
+            if (size==0 || size>64*1024*1024) throw std::runtime_error("Invalid animation bundle length");
+            std::ifstream in(file,std::ios::binary);
+            std::string bytes(std::size_t(size),'\0');
+            if (!in.read(bytes.data(),std::streamsize(size))) throw std::runtime_error("Incomplete animation bundle");
+            pack=std::make_shared<Bundle const>(parse(bytes));
+            camera::profiles(*pack);
+            configured=true;
+            if (!settings::start(dir)) throw std::runtime_error("Invalid Moves configuration");
+            if (!(capturing=hookCapture()) || !(cameraOn=camera::install()) ||
+                !(editing=editor::install()) || !(wheel=emotes::install()) ||
+                !(render=body::install(lookup)) || !(tick=PlayerTick::hook()>=0))
+                throw std::runtime_error("Unable to attach client hooks");
+            auto& bus=ll::event::EventBus::getInstance();
+            keys=bus.emplaceListener<ll::event::KeyInputEvent>(keyInput);
+            exitLevel=bus.emplaceListener<ll::event::ClientExitLevelEvent>([](auto&){clear();});
+            reported=false;
+            running=true;
+            mod.getLogger().info("Punchy! Moves " PUNCHY_MOVES_BUILD " loaded {} animations",pack->clips.size());
+            return true;
+        } catch (std::exception const& e) {
+            mod.getLogger().error("Cannot start Punchy! Moves. {}",e.what());
+        } catch (...) { mod.getLogger().error("Cannot start Punchy! Moves"); }
+        disable();
+        return false;
+    }
+    bool disable() {
+        running=false;
+        auto& bus=ll::event::EventBus::getInstance();
+        if (keys && bus.removeListener(keys)) keys.reset();
+        if (exitLevel && bus.removeListener(exitLevel)) exitLevel.reset();
+        if (tick && PlayerTick::unhook()) tick=false;
+        clear();
+        if (render && body::uninstall()) render=false;
+        if (wheel && emotes::uninstall()) wheel=false;
+        if (editing && editor::uninstall()) editing=false;
+        if (cameraOn && camera::uninstall()) cameraOn=false;
+        if (capturing && unhookCapture()) capturing=false;
+        if (configured && settings::stop()) configured=false;
+        pack.reset();
+        return !keys && !exitLevel && !tick && !render && !wheel && !editing && !cameraOn && !capturing && !configured;
+    }
+};
+} // namespace punchy_moves
+LL_REGISTER_MOD(punchy_moves::Mod,punchy_moves::Mod::instance());

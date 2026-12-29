@@ -1,0 +1,28 @@
+#pragma once
+#include "MovesSampler.h"
+#include <atomic>
+#include <memory>
+#include <cstdint>
+
+namespace punchy_moves::body {
+struct Frame {
+    std::uint32_t slot{};
+    std::uint64_t actor{};
+    std::int32_t tick{}, dimension{};
+    float alpha{};
+    float* turn{}; // Optional render-only body yaw delta supplied by the lookup.
+};
+using Receipt=std::shared_ptr<std::atomic_bool>;
+using Lookup = Receipt (*)(Frame const&, Pose&) noexcept;
+
+// The callback returns a fully composed model-space pose. It must not advance
+// the simulation when called more than once for one actor and render frame.
+bool install(Lookup lookup);
+bool uninstall();
+void reset() noexcept;
+
+struct Stats {
+    std::uint64_t stock{}, epic{}, rejected{}, foreign{}, socketWrites{}, socketPasses{};
+};
+Stats stats() noexcept;
+} // namespace punchy_moves::body

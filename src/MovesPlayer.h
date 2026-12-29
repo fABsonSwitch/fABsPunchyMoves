@@ -1,0 +1,187 @@
+#pragma once
+
+#include "MovesActions.h"
+#include <deque>
+#include <span>
+
+namespace punchy_moves {
+inline double smooth(double x) {
+    x = std::clamp(x, 0., 1.);
+    return x*x*(3.-2.*x);
+}
+inline double smoother(double x) {
+    x = std::clamp(x, 0., 1.);
+    return x*x*x*(10.+x*(6.*x-15.));
+}
+
+// Single-action arbitration is separate from the ordering of eligible layers.
+enum class Priority { Base, Idle, Emote, Item, Reaction, Foreign };
+enum class Pass {
+    Biome, BiomeEvent, Music, Greeting, IdleEvent, Cold, HandIn, Throw, ItemSwitch, ItemChange,
+    Held, ItemIdle, Map, Mining, Eat, Drink, Attack, Crossbow, Spear, Trident, Spyglass,
+    Shield, Hurt, Armor, Crouch, Sequence, ItemUse, ShieldReaction
+};
+struct Layer { Pass pass; Action const* action; double time{}, weight{1.}; };
+inline Pose compose(Pose pose, std::span<Layer const> ordered, Motion motion = Motion::Standing) {
+    Pass previous = Pass::Biome;
+    for (auto const& l : ordered) {
+        detail::require(l.pass >= previous);
+        previous = l.pass;
+        if (!l.action || l.weight<=0) continue;
+        pose = mix(pose, l.action->compose(pose,l.time,motion), l.weight);
+    }
+    return pose;
+}
+
+// Booleans come from a per-player host, not keyboard state.
+struct EmoteContext {
+    bool onGround{true}, spectator{}, airborne{}, climbing{}, crawling{}, diving{}, shallowWater{}, fence{};
+    bool usingItem{}, attack{}, mining{}, swinging{}, jumpOrLand{}, runTransition{}, changingItem{};
+    bool hurt{}, charging{}, shielding{}, equippingArmor{}, cold{}, biomeEvent{}, spatialGui{};
+    double displacement{}, directionMagnitude{};
+    bool eligible() const {
+        return onGround && !spectator && !airborne && !climbing && !crawling && !diving &&
+               !shallowWater && !fence && !usingItem && !attack && !mining && !swinging &&
+               !jumpOrLand && !runTransition && !changingItem && !hurt && !charging && !shielding &&
+               !equippingArmor && !cold && !biomeEvent && !spatialGui &&
+               displacement<=.0125 && directionMagnitude<=.05;
+    }
+};
+
+// Keep the difference between the last displayed pose and the first target.
+// Subsequent frames retain their own motion during the fade.
+struct Carry {
+    Pose source, anchor;
+    bool active{}, anchored{};
+    double age{}, rate{6.};
+    void capture(Pose const& current, double response = 6.) {
+        active = true; anchored = false; age = 0.; source = current; rate = response;
+    }
+    Pose apply(Pose target, double dt) {
+        if (!active) return target;
+        if (!anchored) { anchor = target; anchored = true; }
+        age += dt;
+        double w = smoother(1.-age*rate);
+        if (w<=0.) { active=false; return target; }
+        for (size_t i=0;i<slots;++i) {
+            if (!source.authored[i] && !anchor.authored[i]) continue;
+            if (i%3==1) {
+                auto delta = rotation::multiply(rotation::inverse(rotation::quat(anchor.value[i])),
+                                               rotation::quat(source.value[i]));
+                auto q = rotation::multiply(rotation::quat(target.value[i]), rotation::slerp({},delta,w));
+                target.set(i, rotation::angles(q));
+            } else {
+                Vector v=target.value[i];
+                for (size_t j=0;j<3;++j) v[j]+=(source.value[i][j]-anchor.value[i][j])*w;
+                target.set(i,v);
+            }
+        }
+        return target;
+    }
+};
+
+class Player {
+    struct Stage {
+        Action action;
+        double age{}, fade{};
+    };
+    // Left-associated blend nodes. Older clocks keep running; once a fade
+    // completes its entire predecessor chain is no longer needed.
+    std::deque<Stage> stages;
+    Priority owner{Priority::Base};
+    Pose displayed;
+    Carry carry;
+    double greetingBlend{};
+    bool hasDisplay{};
+    void clear() { stages.clear(); owner=Priority::Base; greetingBlend=0; }
+    static constexpr size_t maxStages=16;
+public:
+    Priority priority() const noexcept { return owner; }
+    double time() const noexcept { return stages.empty() ? 0. : stages.back().age; }
+    Clip const* current() const noexcept { return stages.empty() ? nullptr : stages.back().action.clip; }
+    bool emotePlaying() const {
+        return owner==Priority::Emote && current() && time()<length(*current());
+    }
+    void reset() { *this = Player{}; }
+    void foreign(bool enabled) {
+        if (enabled || owner == Priority::Foreign) {
+            reset();
+            if (enabled) owner = Priority::Foreign;
+        }
+    }
+    bool play(Action const& incoming, Priority p, bool force = false) {
+        if (!incoming.clip || owner == Priority::Foreign || p <= Priority::Base || p >= Priority::Foreign) return false;
+        if (!force && !stages.empty()) {
+            if (p < owner) return false;
+            auto const& old=stages.back().action;
+            bool same = old.family.empty() ? incoming.clip==old.clip : incoming.family==old.family;
+            if (p==owner && same && !incoming.greeting && !old.ready(time())) return false;
+        }
+        double fade = std::max(0., incoming.fade);
+        if (incoming.greeting) {
+            if (hasDisplay) carry.capture(displayed);
+            if (owner!=Priority::Emote) clear();
+            // Only retarget the moving greeting when one already exists.
+            fade = stages.empty() ? 0. : .125;
+        } else if (owner==Priority::Emote || stages.size()>=maxStages) {
+            if (hasDisplay) carry.capture(displayed);
+            clear();
+        }
+        if (fade == 0.) stages.clear();
+        stages.push_back({incoming,0.,fade});
+        owner = p;
+        return true;
+    }
+    bool trigger(Action const& greeting, EmoteContext const& context) {
+        return greeting.greeting && context.eligible() && play(greeting,Priority::Emote);
+    }
+    bool stop(Priority p, double fade = 0) {
+        if (stages.empty() || p!=owner) return false;
+        if (hasDisplay && fade>0.) carry.capture(displayed,1./fade);
+        else carry.active=false;
+        clear();
+        return true;
+    }
+    Pose update(Pose const& base, double seconds, Motion motion = Motion::Standing,
+                EmoteContext const& context = {}) {
+        if (owner==Priority::Foreign) return base;
+        if (!std::isfinite(seconds) || seconds<0) seconds=0;
+        if (owner==Priority::Emote && (!context.eligible() || motion!=Motion::Standing))
+            stop(owner,1./6.);
+        double carryTime=seconds;
+        if (!stages.empty()) {
+            auto const& active = stages.back().action;
+            auto before=time();
+            for (auto& s:stages) s.age += seconds;
+            auto end=length(*active.clip);
+            if (active.greeting) {
+                // Greeting is a one-shot even for a clip whose file requests looping.
+                double live=std::clamp(end-before,0.,seconds);
+                greetingBlend=std::max(0.,std::min(1.,greetingBlend+8.*live)-6.*(seconds-live));
+                if (time()>=end && greetingBlend<=0.) clear();
+            } else if (active.finished(time())) {
+                carryTime=time()-end;
+                if (active.fade>0.) carry.capture(active.compose(base,end,motion),1./active.fade);
+                clear();
+            }
+        }
+        for (size_t i=stages.size();i>1;--i) if (stages[i-1].age>=stages[i-1].fade) {
+            stages.erase(stages.begin(),stages.begin()+(i-1));
+            break;
+        }
+        Pose output=base;
+        for (auto const& s:stages) {
+            Pose target=s.action.compose(base,s.age,motion);
+            output=mix(output,target,s.fade>0. ? smooth(s.age/s.fade) : 1.);
+        }
+        if (owner==Priority::Emote) {
+            double weight=smoother(greetingBlend);
+            if (current()->loop!=Loop::Repeat) weight*=smoother((length(*current())-time())*3.);
+            output=mix(base,output,weight);
+        }
+        displayed=carry.apply(output,carryTime);
+        hasDisplay=true;
+        return displayed;
+    }
+};
+} // namespace punchy_moves
