@@ -130,6 +130,23 @@ int main(int argc,char** argv) {
     CHECK(emotes::trigger(*pack,2));
     CHECK(dispatch(s).empty());
     emotes::reset(); ++s.tick; CHECK(dispatch(s).empty() && ctl.state().emote.empty());
+    // Combat suspends outgoing poses and queued emotes together. Build
+    // mode resumes with a fresh stance and needs a new emote request.
+    for (int i=0;i<4;++i) {
+        ctl.reset(); s={}; s.tick=20;
+        CHECK(emotes::trigger(*pack,i));
+        CHECK(!dispatch(s).empty() && ctl.emotePlaying());
+        CHECK(emotes::trigger(*pack,(i+1)%4));
+        ++s.tick; s.foreign=true;
+        emotes::reset();
+        CHECK(dispatch(s,false).empty() && !ctl.emotePlaying());
+        CHECK(ctl.state().steps==0 && ctl.state().emote.empty());
+        ++s.tick; s.foreign=false;
+        CHECK(dispatch(s).empty() && !ctl.emotePlaying());
+        CHECK(ctl.state().locomotion=="idle" && ctl.state().steps==1);
+        ++s.tick;
+        CHECK(emotes::trigger(*pack,i) && !dispatch(s).empty() && ctl.emotePlaying());
+    }
     for (int gate=0;gate<10;++gate) {
         ctl.reset(); s={}; s.tick=10;
         switch (gate) {

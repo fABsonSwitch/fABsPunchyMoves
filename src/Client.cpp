@@ -12,6 +12,8 @@
 #include "ll/api/event/EventBus.h"
 #include "ll/api/event/client/ClientExitLevelEvent.h"
 #include "ll/api/event/input/KeyInputEvent.h"
+#include "ll/api/service/TargetedBedrock.h"
+#include "mc/client/game/ClientInstance.h"
 #include "ll/api/memory/Hook.h"
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/mod/RegisterHelper.h"
@@ -69,6 +71,11 @@ body::Receipt lookup(body::Frame const& f,Pose& result) noexcept {
     if (f.turn) *f.turn=p->wall.offset(f.alpha)+p->step.offset(f.alpha);
     return {p,&p->applied};
 }
+// A mode change can arrive after the last body pass in this tick.
+bool animationAvailable() {
+    auto mode=epicState();
+    return mode==ModeSignal::Build || mode==ModeSignal::Absent;
+}
 // Punchy leaves the native item joints intact and applies the imported
 // item channels at its Java hand pivot, after the animated arm.
 std::uint32_t heldMatrix(std::uint32_t sub,std::uint64_t actor,int tick,int dimension,
@@ -77,7 +84,8 @@ std::uint32_t heldMatrix(std::uint32_t sub,std::uint64_t actor,int tick,int dime
         !(alpha>=0.f && alpha<=1.f)) return 0;
     auto p=frames[sub].load();
     if (!p || p->actor!=actor || p->tick!=tick || p->dimension!=dimension ||
-        (hand?p->off:p->main)!=item || !p->applied.load() || !(views.query(sub,actor,tick)&1u)) return 0;
+        (hand?p->off:p->main)!=item || !p->applied.load() || !(views.query(sub,actor,tick)&1u) ||
+        !animationAvailable()) return 0;
     auto bone=hand?Bone::LeftItem:Bone::RightItem;
     auto i=slot(bone,Component::Position);
     auto pose=mix(p->previous,p->current,alpha);
@@ -131,6 +139,12 @@ void keyInput(ll::event::KeyInputEvent& e) {
     }
     if (!down ||
         !acceptKeys || !cfg->enabled || editor::visible() || emotes::visible()) return;
+    auto action=cfg->action(code,fullKeyboard.load());
+    if (action==settings::Count && code!=VK_F5) return;
+    // A paused screen can outlive the last player tick. Leave its keys
+    // alone, including F5, before recording a request for the next tick.
+    auto client=ll::service::getClientInstance();
+    if (!client || !client->getMouseGrabbed() || !client->isInGameInputEnabled()) return;
     // F7 opens Epic Fight's TPS Setup. Its Home shortcut belongs to that
     // modal even when this listener runs before the TPS listener.
     if (camera::foreignEditor()) return;
@@ -141,10 +155,10 @@ void keyInput(ll::event::KeyInputEvent& e) {
     if (settings::modified(held)) return;
     for (int m:{VK_CONTROL,VK_MENU,VK_SHIFT,VK_LWIN,VK_RWIN})
         if ((GetKeyState(m) | GetAsyncKeyState(m)) & 0x8000) return;
-    auto action=cfg->action(code,fullKeyboard.load());
-    if (action==settings::Count) return;
     if ((action==settings::Shoulder || action==settings::Edit || action==settings::Free) &&
         !camera::cameraKeysAvailable()) return;
+    // A mode switch can also arrive between input and the player tick.
+    if (action>=settings::Wheel && !animationAvailable()) return;
     if (!repeated) pending.fetch_or(1u<<action);
     e.cancel();
 }
@@ -266,6 +280,7 @@ extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_ItemV1(
 extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_ViewV1(std::uint32_t slot,std::uint64_t actor,int tick) noexcept {
     if (!running || slot>=frames.size()) return 0;
     auto result=views.query(slot,actor,tick);
+    if (result && !animationAvailable()) return 0;
     auto poses=frames[slot].load();
     if (!poses || poses->actor!=actor || poses->tick!=tick || !poses->applied.load()) result&=~1u;
     return camera::applied(slot,actor,tick) ? result|2u : result;

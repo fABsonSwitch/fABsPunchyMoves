@@ -14,6 +14,8 @@
 namespace punchy_moves {
 namespace host {
 #include "poses.inl"
+ModeSignal signal=ModeSignal::Build;
+ModeSignal epicState() { return signal; }
 #include "lookup.inl"
 #include "view.inl"
 }
@@ -172,6 +174,15 @@ void exercise(fixtures::Input nodes) {
         assert(ask(0,.5f) && out[12]==-.5f && out[13]==-1.5f && out[14]==1.f);
         assert(ask(1,1.f) && out[12]==-2.f && out[13]==0.f && out[14]==0.f);
         auto saved=out;
+        // An earlier draw can already have published both hand channels.
+        for (auto mode:{ModeSignal::Combat,ModeSignal::Unknown}) {
+            host::signal=mode;
+            assert(!flags() && !ask(0,1) && !ask(1,1) && out==saved);
+        }
+        host::signal=ModeSignal::Absent;
+        assert(flags()==1 && ask(0,1));
+        host::signal=ModeSignal::Build;
+        assert(flags()==1 && ask(1,1) && out==saved);
         assert(!ask(2,1.f) && !ask(1,-1) && !ask(1,1.1f));
         for (int i=0;i<7;++i)
             assert(!host::heldMatrix(i==0?0:1,i==1?43:42,i==2?9:8,i==3?4:3,i==4?82:81,
