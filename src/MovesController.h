@@ -15,7 +15,7 @@ struct ItemDriver {
     std::string sustained;
     size_t variant{};
     unsigned useTicks{};
-    bool mapView{}, fishing{};
+    bool mapView{}, fishing{}, consuming{}, scope{}, swing{};
     double heldWeight{1.};
     double charge{20.},minimum{3.},maceHeight{3.},maceSmash{1.5};
 
@@ -50,7 +50,7 @@ struct ItemDriver {
             maceSmash=seq?detail::setting(*seq,"smash_distance",1.5):1.5;
             actions.reset(); sustained.clear();
             variant=useTicks=0;
-            mapView=false;
+            mapView=swing=false;
             fishing=s.fishing;
         }
         held.stop(Priority::Idle,.12);
@@ -79,6 +79,10 @@ struct ItemDriver {
         if (!a) return false;
         if (a->fade<=0.) a->fade=.1;
         if (!actions.play(*a,Priority::Item)) return false;
+        // Only the punch, sword and tool layers use the flight hand mask.
+        // Item sequences such as the mace retain their own bone weights.
+        auto g=detail::find(b.compat.at("item_groups"),req.group);
+        swing=req.action=="attack" && !(g && g->contains("sequence"));
         sustained=sustain ? std::move(family) : std::string{};
         return true;
     }
@@ -93,6 +97,8 @@ struct ItemDriver {
         auto const& phase=s.phase;
         bool changedPhase=!phase.empty() && (!same || phase!=prev.phase);
         bool engaged=false;
+        consuming=scope=false;
+        bool freeHead=!s.gliding && !s.climbing && !s.crawling && st.fall<=0.;
         auto sustain=[&](char const* verb,std::string const& part={}) {
             engaged=begin(b,request(s,verb,part),true);
         };
@@ -140,11 +146,17 @@ struct ItemDriver {
                    (!actions.current() || !actions.current()->id.starts_with("mace_slam"))) {
             sustain("charge");
         } else if (g=="SPYGLASS" && use) {
-            sustain("spyglass_use");
+            if (freeHead) {
+                sustain("spyglass_use");
+                scope=engaged && actions.authors(Bone::Head);
+            }
         } else if (g=="MAP" && mapView) {
             sustain("map_view");
         } else if (g=="CONSUMABLE" && use) {
-            sustain(phase=="drinking" || (phase!="eating" && drink(s.item))?"drinking":"eating");
+            if (freeHead) {
+                sustain(phase=="drinking" || (phase!="eating" && drink(s.item))?"drinking":"eating");
+                consuming=engaged;
+            }
         } else if (g=="FISHING_ROD" && use && !wasUse) {
             if (trigger(fishing?"reel":"cast")) fishing=!fishing;
         } else if (g=="FISHING_ROD" && (s.fishing || fishing || phase=="fishing") &&
@@ -220,14 +232,22 @@ struct ItemDriver {
         auto pose=held.update(base,dt,state.motion);
         base=mix(base,pose,smoother(heldWeight));
         surface.apply(b,base);
-        base=applyActions(state,base);
+        base=applyActions(state,base,s.flying || s.gliding);
         base=equipment.worn(base,state.motion);
         state.equipment=equipment.active();
         state.held=heldWeight>0.?name(held.current()):std::string_view{};
         state.emote=name(greetings.current());
         return base;
     }
-    Pose applyActions(ControllerState& state,Pose base) {
+    static void applyHands(Pose& base,Pose const& overlay) {
+        for (auto bone:{Bone::RightArm,Bone::LeftArm,Bone::RightItem,Bone::LeftItem}) {
+            for (auto part:{Component::Position,Component::Rotation,Component::Scale}) {
+                auto i=slot(bone,part);
+                if (overlay.authored[i]) base.set(i,overlay.value[i]);
+            }
+        }
+    }
+    Pose applyActions(ControllerState& state,Pose base,bool flight=false) {
         auto clip=actions.current();
         double step=dt;
         // Java controls the lifespan of a layer independently of the file's
@@ -239,7 +259,12 @@ struct ItemDriver {
             step=std::clamp(length(*clip)-actions.time()-1.e-7,0.,dt);
         if (clip && sustained.empty() && clip->loop!=Loop::Once && actions.time()+dt>=length(*clip))
             actions.stop(Priority::Item,.12);
-        base=actions.update(base,step,state.motion);
+        auto action=actions.update(base,step,state.motion);
+        if (flight && swing) {
+            // Keep flight's bank, head compensation and legs throughout
+            // the swing, including the final transition back to idle.
+            applyHands(base,action);
+        } else base=action;
         base=reactions.update(base,dt,state.motion);
         state.item=name(actions.current());
         state.reaction=name(reactions.current());
@@ -258,13 +283,7 @@ struct ItemDriver {
         block.brokenLeft=s.brokenLeft;
         if (block.shield && block.left!=prev.left) sustained.clear();
         route(b,block,block,state,false,false);
-        auto overlay=applyActions(state,base);
-        for (auto bone:{Bone::RightArm,Bone::LeftArm,Bone::RightItem,Bone::LeftItem}) {
-            for (auto part:{Component::Position,Component::Rotation,Component::Scale}) {
-                auto i=slot(bone,part);
-                if (overlay.authored[i]) base.set(i,overlay.value[i]);
-            }
-        }
+        applyHands(base,applyActions(state,base));
         return base;
     }
 };
@@ -294,7 +313,12 @@ class Controller {
             traversing=exclusive;
         }
         current=exclusive?items.traversal(b,s,last,status,base):items.tick(b,s,last,status,base,first || changed);
-        if (first) previous=current;
+        current.aim=previous.aim;
+        current.aim.tick(items.consuming,items.scope,driver.glide.rotate.blend);
+        if (first) {
+            previous=current;
+            previous.aim={};
+        }
         last=s; source=&b;
         ++status.steps;
     }

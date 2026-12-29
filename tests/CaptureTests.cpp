@@ -35,9 +35,9 @@ enum class ActorSwingSource {None,Build,Mine,Interact,Attack,UseItem,ThrowItem,D
 enum class HandSlot {Mainhand,Offhand};
 struct Vec3 {float x{},y{},z{};};
 struct MoveInputState {
-    enum class Flag {JumpDown,JumpInputCurrentlyDown,SneakDown,SneakInputCurrentlyDown};
-    std::bitset<4> buttons{};
-    std::bitset<4>* mFlagValues{&buttons};
+    enum class Flag {JumpDown,JumpInputCurrentlyDown,SneakDown,SneakInputCurrentlyDown,SprintDown};
+    std::bitset<5> buttons{};
+    std::bitset<5>* mFlagValues{&buttons};
 };
 struct MoveInputComponent {
     Vec3 axes{};
@@ -189,11 +189,14 @@ int main(){
     auto first=next();
     assert(first.actor==0xB10CFFFF80000031ULL && first.dimension==0 && first.tick==1);
     p.pos={-.25f,.4f,.15f};p.context.axes={.6f,.8f};
+    p.context.raw.buttons.set(unsigned(MoveInputState::Flag::SprintDown));
     auto move=next();
+    assert(move.flightSprint && !move.sprint);
+    p.context.raw.buttons.reset();
     assert(move.hasAxes && std::abs(move.inputForward-.8)<1.e-5 && std::abs(move.inputRight+.6)<1.e-5);
     assert(std::abs(move.right-.25)<1.e-5&&std::abs(move.forward-.15)<1.e-5&&std::abs(move.vertical-.4)<1.e-5&&move.directionMagnitude>.999);
     p.angle.y=90;p.pos.x-=.3f;p.pos.z+=.2f;
-    move=next();assert(std::abs(move.forward-.3)<1.e-5&&std::abs(move.right+.2)<1.e-5);
+    move=next();assert(!move.flightSprint && std::abs(move.forward-.3)<1.e-5&&std::abs(move.right+.2)<1.e-5);
     p.pos.x+=16;assert(next().forward==0);
     p.ground=false;p.fly=true;p.sprint=true;p.swim=p.climb=p.crawl=p.immersed=true;p.glide=true;p.fall=4.5f;p.angle.x=37;
     move=next();assert(!move.grounded&&move.gliding&&!move.flying&&move.sprint&&move.swimming&&!move.crawling&&!move.climbing&&move.underwater&&move.fallDistance==4.5&&move.pitch==37.);

@@ -32,9 +32,31 @@ inline Component component(std::string_view name) {
 inline constexpr Vector neutral(size_t i) {
     return i % 3 == 2 ? Vector{1, 1, 1} : Vector{};
 }
+inline double smoother(double x) {
+    x = std::clamp(x, 0., 1.);
+    return x*x*x*(10.+x*(6.*x-15.));
+}
+
+// Preserve the raw layer clocks through partial-tick sampling. Java applies
+// its smoother step after interpolation and adds the look angles per axis.
+struct HeadAim {
+    double look{1.}, scope{}, wings{};
+    void tick(bool consuming,bool lookingThroughGlass,double rotation) {
+        look=std::clamp(look+(consuming?-.3333333:.125),0.,1.);
+        scope=std::clamp(scope+(lookingThroughGlass?.4:-.3),0.,1.);
+        wings=rotation;
+    }
+    Vector apply(Vector head,double pitch,double yaw) const {
+        double weight=smoother(look)*(1.-smoother(scope));
+        head[0]+=std::clamp(std::remainder(pitch,360.),-80.,80.)*weight*(1.-smoother(wings));
+        head[1]+=std::clamp(std::remainder(yaw,360.),-85.,85.)*weight;
+        return head;
+    }
+};
 struct Pose {
     std::array<Vector, slots> value{};
     std::bitset<slots> authored{};
+    HeadAim aim;
     Pose() {
         for (size_t i = 2; i < slots; i += 3) value[i] = {1, 1, 1};
     }
@@ -144,6 +166,8 @@ inline Pose mix(Pose const& a, Pose const& b, double weight) {
     if (weight >= 1) return b;
     Pose p;
     p.authored = a.authored | b.authored;
+    p.aim={std::lerp(a.aim.look,b.aim.look,weight),std::lerp(a.aim.scope,b.aim.scope,weight),
+           std::lerp(a.aim.wings,b.aim.wings,weight)};
     for (size_t i = 0; i < slots; ++i)
         if (p.authored[i]) {
             if (i%3==1) p.value[i] = rotation::mix(a.value[i],b.value[i],weight);

@@ -311,6 +311,42 @@ struct Swim {
     }
 };
 
+// Creative flight follows controls even when blocked. Coasting uses
+// measured displacement when no directional command is available.
+struct CreativeFlight {
+    double pitch{},roll{};
+    void tick(Sample const& s,bool active) {
+        if (!active && std::abs(pitch)+std::abs(roll)<1.e-6) { pitch=roll=0.; return; }
+        double forward{},right{};
+        if (active) {
+            if (s.hasAxes && std::isfinite(s.inputForward) && std::isfinite(s.inputRight)) {
+                forward=std::clamp(s.inputForward,-1.,1.);
+                right=std::clamp(s.inputRight,-1.,1.);
+            }
+            if (std::abs(forward)+std::abs(right)<.01 && std::hypot(s.forward,s.right)>.0125) {
+                forward=s.forward;
+                right=s.right;
+            }
+            double magnitude=std::hypot(forward,right);
+            if (magnitude<.0001) forward=right=0.;
+            else if (magnitude>1.) { forward/=magnitude; right/=magnitude; }
+        }
+        bool fast=s.sprint || s.crouch || s.dive.sneak || s.flightSprint;
+        pitch=approach(pitch,forward*(forward<0.?14.:fast?35.:18.),5.5);
+        roll=approach(roll,-right*16.,5.5);
+    }
+    void apply(Pose& p) const {
+        auto root=p.get(Bone::Root,Component::Rotation);
+        root[0]+=pitch;
+        root[2]+=roll;
+        p.set(slot(Bone::Root,Component::Rotation),root);
+        auto head=p.get(Bone::Head,Component::Rotation);
+        auto inverse=rotation::angles(rotation::inverse(rotation::quat({pitch,0.,roll})));
+        for (size_t i=0;i<3;++i) head[i]+=inverse[i];
+        p.set(slot(Bone::Head,Component::Rotation),head);
+    }
+};
+
 struct MotionDriver {
     enum class Mode { Ground, Air, Climb, Crawl, Swim, Fly, Glide, Sit, Ride, NativeSeat };
     Mode mode{Mode::Ground};
@@ -319,6 +355,7 @@ struct MotionDriver {
     Clip const* jump{};
     Clip const* land{};
     Glide glide;
+    CreativeFlight creative;
     Swim swim;
     double passengerMoving{};
     double time{}, jumpTime{}, landTime{}, climbTime{}, deepest{}, fastest{};
@@ -364,6 +401,7 @@ struct MotionDriver {
         double horizontal=std::hypot(s.forward,s.right);
         double speed=std::hypot(horizontal,s.vertical);
         glide.tick(r,s,mode==Mode::Glide,horizontal);
+        creative.tick(s,mode==Mode::Fly);
         if (mode==Mode::Glide && s.instant.group=="FIREWORK" && !first) carry.capture(displayed);
         auto use=[&](Clip const* c,double t) {
             if (!c) return;
@@ -451,6 +489,7 @@ struct MotionDriver {
             } else if (mode==Mode::Fly) {
                 use(r.clip("creative_fly","pose"),time);
                 add(p,frame(r.clip("creative_fly","idle"),time));
+                creative.apply(p);
             } else if (mode==Mode::Sit) {
                 auto seat=r.clip("sitting_state","pose");
                 use(seat,time);

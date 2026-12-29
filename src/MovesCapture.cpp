@@ -295,6 +295,7 @@ Sample capture(LocalPlayer& p,Bundle const& bundle) {
         auto down=[&](F f) { return input->mRawInputState->mFlagValues->test(unsigned(f)); };
         s.dive.jump=down(F::JumpDown) || down(F::JumpInputCurrentlyDown);
         s.dive.sneak=down(F::SneakDown) || down(F::SneakInputCurrentlyDown);
+        s.flightSprint=down(F::SprintDown);
     }
     auto damage=ctx.tryGetComponent<MobHurtTimeComponent>();
     int hurt=damage ? int(damage->mValue) : 0;

@@ -9,10 +9,6 @@ inline double smooth(double x) {
     x = std::clamp(x, 0., 1.);
     return x*x*(3.-2.*x);
 }
-inline double smoother(double x) {
-    x = std::clamp(x, 0., 1.);
-    return x*x*x*(10.+x*(6.*x-15.));
-}
 
 // Single-action arbitration is separate from the ordering of eligible layers.
 enum class Priority { Base, Idle, Emote, Item, Reaction, Foreign };
@@ -99,6 +95,16 @@ public:
     Priority priority() const noexcept { return owner; }
     double time() const noexcept { return stages.empty() ? 0. : stages.back().age; }
     Clip const* current() const noexcept { return stages.empty() ? nullptr : stages.back().action.clip; }
+    bool authors(Bone bone) const {
+        auto has=[bone](Clip const* clip) {
+            if (clip) for (auto const& t:clip->tracks) if (t.bone==boneNames[size_t(bone)]) return true;
+            return false;
+        };
+        if (has(current())) return true;
+        if (!stages.empty()) for (auto const& o:stages.back().action.overlays)
+            if (o.mask[size_t(bone)] && has(o.clip)) return true;
+        return false;
+    }
     bool expiresIn(double seconds) const {
         return !stages.empty() && stages.back().action.finished(time()+seconds);
     }

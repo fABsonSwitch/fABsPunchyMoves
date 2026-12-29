@@ -200,8 +200,9 @@ inline Result solveHands(std::span<Node const> input,int hierarchy,Pose const& p
         for (auto p:{Head,RightArm,LeftArm}) {
             auto target=chain(rest(p),delta(pose,p));
             if (p==Head) {
-                auto look=read(node(Head).live).rot;
-                target.rot=rotation::multiply(look,target.rot);
+                auto const& raw=node(Head).live;
+                auto angles=pose.aim.apply(pose.get(Bone::Head,Component::Rotation),raw[3],raw[4]);
+                target.rot=rotation::multiply(rest(p).rot,rotation::quat(angles));
             }
             if (!relative(upperPose,target)) return {};
             write(p,target);

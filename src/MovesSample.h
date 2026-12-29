@@ -32,6 +32,6 @@ struct Sample {
     bool mainRocket{};
     // Control axes and displacement differ while coasting or pushing into a wall.
     double inputForward{},inputRight{},vehicleSpeed{-1.};
-    bool hasAxes{};
+    bool hasAxes{},flightSprint{};
 };
 } // namespace punchy_moves

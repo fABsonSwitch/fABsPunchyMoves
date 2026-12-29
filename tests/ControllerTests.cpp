@@ -318,5 +318,122 @@ int main() {
     s.tick+=9; step(); CHECK(st.steps==1);
     s.forward=std::numeric_limits<double>::infinity(); step(0);
     CHECK(controller.pose(bundle,s,1.f).authored.none() && st.steps==0);
+
+    // Check the solved head in torso-independent coordinates, including
+    // the client's second interpolation of published tick endpoints.
+    auto ease=[](double x) { return x*x*x*(6.*x*x-15.*x+10.); };
+    for (int use=0;use<4;++use) for (bool left:{false,true}) {
+        controller.reset();s={};s.left=left;
+        s.group=use<2?"CONSUMABLE":use==2?"SPYGLASS":"";
+        s.item=use==0?"minecraft:bread":use==1?"minecraft:potion":use==2?"minecraft:spyglass":"";
+        double aim=1.,hold=0.;
+        for (int t=0;t<18;++t) {
+            s.tick=t;
+            bool active=t>=1 && t<=8;
+            s.usingItem=active && use!=3;
+            s.gliding=active && use==3;
+            s.grounded=!s.gliding;
+            double nextAim=use<2?std::clamp(aim+(active?-.3333333:.125),0.,1.):1.;
+            double nextHold=use>=2?std::clamp(hold+(active?.4:-.3),0.,1.):0.;
+            auto a=controller.pose(bundle,s,0.f),z=controller.pose(bundle,s,1.f);
+            if (active && use!=3) CHECK(st.item.ends_with(left?"_left":"_right"));
+            for (double alpha:{0.,.25,.5,.75,1.}) {
+                auto rendered=mix(a,z,alpha);
+                auto weight=ease(std::lerp(aim,nextAim,alpha));
+                double retain=1.-ease(std::lerp(hold,nextHold,alpha));
+                auto target=rendered.get(Bone::Head,Component::Rotation);
+                target[0]+=(left?80.:-63.)*weight*retain;
+                target[1]+=(left?-52.:85.)*weight*(use==2?retain:1.);
+                for (auto input:inputs) {
+                    auto layout=r::identify(input,23);
+                    auto& raw=input[layout.index[r::Head]].live;
+                    raw[3]=left?89.f:-63.f;
+                    raw[4]=left?-52.f:99.f;
+                    auto result=r::solveHands(input,23,rendered,0);
+                    CHECK(result.write[r::Head]);
+                    auto upper=r::chain(r::read(result.target[r::Waist]),r::read(result.target[r::Body]));
+                    auto actual=r::chain(upper,r::read(result.target[r::Head]));
+                    CHECK(std::abs(std::abs(rotation::dot(actual.rot,rotation::quat(target)))-1.)<1.e-7);
+                    ++frames;
+                }
+            }
+            aim=nextAim; hold=nextHold;
+        }
+        CHECK(st.steps==18);
+    }
+    // Keep native look if a custom spyglass layer does not cover the head.
+    {
+        Action a;
+        auto extra=resolve(bundle,"spy_glass_head_effect");
+        CHECK(extra);
+        Clip body;
+        a.clip=&body;
+        a.overlays.push_back({extra,Mode::Additive,{}});
+        Player layer;
+        CHECK(layer.play(a,Priority::Item) && !layer.authors(Bone::Head));
+        a.overlays.front().mask.set(size_t(Bone::Head));
+        CHECK(layer.play(a,Priority::Item,true) && layer.authors(Bone::Head));
+    }
+    for (auto group:{"SPYGLASS","CONSUMABLE"}) {
+        start(group);
+        s.usingItem=true;
+        s.grounded=false; s.gliding=true; step(5);
+        CHECK(st.item.empty());
+        s.gliding=false; s.climbing=true; step(5);
+        CHECK(st.item.empty());
+        s.climbing=false; s.fallDistance=20.; s.vertical=-1.; step(5);
+        CHECK(st.fall>0. && st.item.empty());
+        s.grounded=true; s.vertical=s.fallDistance=0.; step(5);
+        CHECK(!st.item.empty());
+    }
+    {
+        movement::CreativeFlight lean;
+        Sample input;
+        input.hasAxes=true; input.inputForward=1.;
+        double k=1.-std::exp(-5.5/20.);
+        lean.tick(input,true);
+        CHECK(std::abs(lean.pitch-18.*k)<1.e-9 && lean.roll==0.);
+        input.inputRight=1.;
+        input.flightSprint=true;
+        lean.tick(input,true);
+        CHECK(std::abs(lean.pitch-std::lerp(18.*k,35./std::sqrt(2.),k))<1.e-9);
+        CHECK(std::abs(lean.roll+16.*k/std::sqrt(2.))<1.e-9);
+        Pose applied;
+        lean.apply(applied);
+        auto root=rotation::quat(applied.get(Bone::Root,Component::Rotation));
+        auto head=rotation::quat(applied.get(Bone::Head,Component::Rotation));
+        CHECK(std::abs(rotation::multiply(root,head).w-1.)<1.e-12);
+        input.inputForward=-1.; input.inputRight=0.;
+        for (int i=0;i<90;++i) lean.tick(input,true);
+        CHECK(std::abs(lean.pitch+14.)<1.e-6);
+        lean={}; input={}; input.right=-.5;
+        lean.tick(input,true);
+        CHECK(std::abs(lean.roll-8.*k)<1.e-9);
+        lean.tick(input,false);
+        CHECK(std::abs(lean.roll-8.*k*(1.-k))<1.e-9);
+    }
+    // Compare the complete swing, including its final fade, to an
+    // identical non-attacking player. Sequences keep their own rules.
+    for (bool glide:{true,false}) for (auto group:{"SWORD","AXE",""}) {
+        start(group);
+        Controller reference;
+        (void)reference.pose(bundle,s,1.f);
+        s.grounded=false; s.gliding=glide; s.flying=!glide;
+        s.hasAxes=true; s.inputForward=1.; s.inputRight=.4;
+        bool moved=false;
+        for (int tick=0;tick<45;++tick) {
+            s.attack=tick==10; step();
+            s.attack=false;
+            for (float alpha:{.25f,.5f,1.f}) {
+                auto rest=reference.pose(bundle,s,alpha);
+                auto hit=controller.pose(bundle,s,alpha);
+                for (auto bone:{Bone::Root,Bone::Body,Bone::Head,Bone::RightLeg,Bone::LeftLeg})
+                    for (auto c:{Component::Position,Component::Rotation,Component::Scale})
+                        CHECK(rest.get(bone,c)==hit.get(bone,c));
+                moved|=rest.get(Bone::RightArm,Component::Rotation)!=hit.get(Bone::RightArm,Component::Rotation);
+            }
+        }
+        CHECK(moved);
+    }
     std::cout<<"PASS "<<checks<<" assertions, "<<frames<<" stock and Epic rig solutions\n";
 }
