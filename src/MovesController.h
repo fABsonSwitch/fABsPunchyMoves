@@ -16,6 +16,7 @@ struct ItemDriver {
     size_t variant{};
     unsigned useTicks{};
     bool mapView{}, fishing{};
+    double heldWeight{1.};
     double charge{20.},minimum{3.},maceHeight{3.},maceSmash{1.5};
 
     static Document const* group(Bundle const& b,Sample const& s) {
@@ -209,12 +210,20 @@ struct ItemDriver {
         if (!s.emote.empty()) if (auto a=greeting(b,s.emote)) greetings.trigger(*a,ctx);
         base=greetings.update(base,dt,ctx.eligible()?Motion::Standing:state.motion,ctx);
         base=equipment.hands(base,state.motion);
-        base=held.update(base,dt,state.motion);
+        // The standing pose must yield before it can overwrite a wave,
+        // dance or balancing arm. Keep the item equipped and its clock live.
+        bool allowHeld=!s.gliding && !s.flying && !s.climbing && !s.swimming &&
+                       state.fall<=0. && !s.fence && !surface.water;
+        bool ambientPose=greetings.current() || !state.ambient.empty();
+        if (!allowHeld) heldWeight=0.;
+        else heldWeight=std::clamp(heldWeight+dt*(ambientPose && s.group!="CROSSBOW"?-6.:8.),0.,1.);
+        auto pose=held.update(base,dt,state.motion);
+        base=mix(base,pose,smoother(heldWeight));
         surface.apply(b,base);
         base=applyActions(state,base);
         base=equipment.worn(base,state.motion);
         state.equipment=equipment.active();
-        state.held=name(held.current());
+        state.held=heldWeight>0.?name(held.current()):std::string_view{};
         state.emote=name(greetings.current());
         return base;
     }
