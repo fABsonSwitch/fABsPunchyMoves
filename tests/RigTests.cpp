@@ -64,6 +64,11 @@ static void checkRig(Input const& input) {
     auto local=rest(r::RightItem);local.pos[0]+=2; local.pos[1]-=1;local.pos[2]-=1;
     local.rot=rotation::quat({42,22,20});
     assert(close(r::chain(wrist,actual(r::RightItem)),r::chain(wanted,local)));
+    for (unsigned mask=0;mask<4;++mask) {
+        auto split=r::solveHands(input,23,pose,mask);
+        assert(split.write[r::RightItem]==!(mask&1u) && split.write[r::LeftItem]==!(mask&2u));
+        assert(split.write[r::RightArm] && split.write[r::LeftLeg]);
+    }
     auto protectedPose=r::solve(input,23,pose,true);
     assert(!protectedPose.write[r::LeftItem] && !protectedPose.write[r::RightItem]);
     assert(protectedPose.write[r::RightArm] && protectedPose.write[r::LeftLeg]);

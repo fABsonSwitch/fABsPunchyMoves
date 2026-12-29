@@ -3,7 +3,37 @@
 #include <iostream>
 
 using namespace punchy_moves::settings;
+static void orderedKeys() {
+    unsigned checks{};
+    for (int mod:modifiers) for (int key=1;key<256;++key) {
+        if (!Config::allowed(key)) continue;
+        KeyState held{};
+        assert(!updateKey(held,mod,true));
+        assert(!updateKey(held,key,true));
+        assert(modified(held));
+        updateKey(held,mod,false);
+        assert(!modified(held));
+        assert(updateKey(held,key,true)); // rejected repeat
+        assert(updateKey(held,key,false));
+        assert(!updateKey(held,key,true));
+        ++checks;
+    }
+    KeyState held{};
+    updateKey(held,0x11,true);
+    updateKey(held,0xa2,true);
+    updateKey(held,0xa3,true);
+    updateKey(held,0xa2,false);
+    assert(modified(held));
+    updateKey(held,0x11,false);
+    assert(!modified(held));
+    updateKey(held,0x12,true);
+    updateKey(held,'L',true);
+    clearModifiers(held);
+    assert(!modified(held) && held['L']);
+    std::cout<<"PASS "<<checks<<" modifier chords, sided releases and focus changes\n";
+}
 int main() {
+    orderedKeys();
     Config base;
     assert(base.enabled && base.camera.enabled);
     assert(base.action('M')==Shoulder && base.action('L')==Edit);

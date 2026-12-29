@@ -1,12 +1,35 @@
 #pragma once
 #include "MovesCamera.h"
 #include <array>
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <string_view>
 #include <algorithm>
 
 namespace punchy_moves::settings {
+// Bedrock can deliver a complete chord after Windows already reports
+// its modifier released. Keep the event order alongside the live poll.
+using KeyState = std::array<std::atomic_bool,256>;
+inline constexpr int modifiers[]{0x10,0x11,0x12,0x5b,0x5c,0xa0,0xa1,0xa2,0xa3,0xa4,0xa5};
+inline bool updateKey(KeyState& held,int code,bool down) {
+    bool previous=held[code].exchange(down);
+    // A generic release clears both sides. A sided release retains the
+    // other side even if a generic key-down was reported too.
+    if (!down && code>=0x10 && code<=0x12) {
+        int left=0xa0+2*(code-0x10);
+        held[left]=false;
+        held[left+1]=false;
+    } else if (!down && code>=0xa0 && code<=0xa5) held[0x10+(code-0xa0)/2]=false;
+    return previous;
+}
+inline bool modified(KeyState const& held) {
+    for (int code:modifiers) if (held[code]) return true;
+    return false;
+}
+inline void clearModifiers(KeyState& held) {
+    for (int code:modifiers) held[code]=false;
+}
 using Text = char const*;
 enum Shortcut : std::size_t { Shoulder, Edit, Free, Wheel, Hello, Both, Static, Dance, Count };
 inline constexpr std::array<Text,Count> labels{

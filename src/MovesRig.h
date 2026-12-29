@@ -162,7 +162,7 @@ inline Transform delta(Pose const& p,Part part) {
 // Java's skinned body, head and arms are siblings. Bedrock nests head
 // and arms under body. Solve for the local pose exactly once to avoid
 // inheriting the torso motion twice. All calculations use model pixels.
-inline Result solve(std::span<Node const> input,int hierarchy,Pose const& pose,bool preserveSockets) {
+inline Result solveHands(std::span<Node const> input,int hierarchy,Pose const& pose,unsigned mask) {
     auto layout=identify(input,hierarchy);
     if (!pose.authored.any() || layout.kind==Kind::None || has(pose,Waist)) return {};
     for (size_t i=0;i<slots;++i) if (pose.authored[i]) {
@@ -215,11 +215,14 @@ inline Result solve(std::span<Node const> input,int hierarchy,Pose const& pose,b
             write(shin,rest(shin));
         }
     }
-    if (!preserveSockets) for (auto p:{RightItem,LeftItem}) if (has(pose,p)) {
+    for (auto p:{RightItem,LeftItem}) if (!(mask & (p==RightItem?1u:2u)) && has(pose,p)) {
         write(p,chain(rest(p),delta(pose,p)));
     }
     for (size_t i=0;i<Count;++i) if (r.write[i])
         for (float v:r.target[i]) if (!std::isfinite(v) || std::abs(v)>65536.f) return {};
     return r;
+}
+inline Result solve(std::span<Node const> input,int hierarchy,Pose const& pose,bool preserveSockets) {
+    return solveHands(input,hierarchy,pose,preserveSockets?3u:0u);
 }
 } // namespace punchy_moves::body::rig

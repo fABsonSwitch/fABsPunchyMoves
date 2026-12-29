@@ -23,6 +23,9 @@
 #include "mc/world/actor/animation/BoneOrientation.h"
 #include "mc/world/actor/animation/BoneTransformType.h"
 #include "mc/world/level/Level.h"
+#include "mc/world/item/ItemStack.h"
+#include "mc/world/item/Item.h"
+#include <string>
 #include <Windows.h>
 #include <algorithm>
 #include <atomic>
@@ -55,6 +58,25 @@ bool foreignMode() {
     bool owns=!state || state()!=0;
     FreeLibrary(module);
     return owns;
+}
+// Keep only the stock item sockets Punchy expects to replace. An older
+// paired client used both sockets whenever its DLL was present.
+std::uint32_t socketMask(LocalPlayer& player) {
+    HMODULE mod{};
+    if (!GetModuleHandleExW(0,L"fABsPunchy.dll",&mod)) return 0;
+    struct Release { HMODULE m; ~Release(){ FreeLibrary(m); } } release{mod};
+    using Query=std::uint32_t(*)(char const*,char const*,std::uint32_t);
+    auto query=std::bit_cast<Query>(GetProcAddress(mod,"Punchy_ThirdItemMaskV1"));
+    if (!query) return 3;
+    auto name=[](ItemStack const& item) {
+        return item.isNull()?std::string{}:std::string{item.getTypeName()};
+    };
+    auto main=name(player.getCarriedItem()),off=name(player.getOffhandSlot());
+    unsigned active=0;
+    if (player.getItemUseDuration()>0)
+        active=player.mItemInUse->mSlot->mContainerId==ContainerID::Offhand?2u:1u;
+    auto mask=query(main.c_str(),off.c_str(),active);
+    return mask<=3 ? mask : 3u;
 }
 Raw get(BoneOrientationTransform const& transform) {
     Raw data;
@@ -220,10 +242,10 @@ struct Scope {
             nodes[i]={bone.mName->getString(),int(bone.mParentBoneIndex),int(bone.mParentSkeletalHierarchyIndex),
                       get(*bone.mDefaultTransform),get(*bone.mTransform)};
         }
-        // Punchy's stock third-person renderer matches its socket against a
-        // native arm-local offset. Preserve those two transforms exactly.
-        bool compatible=n!=75 && GetModuleHandleW(L"fABsPunchy.dll")!=nullptr;
-        auto result=rig::solve({nodes.data(),n},int(key),pose,compatible);
+        unsigned mask=0;
+        if (n!=75 && (rig::has(pose,rig::RightItem) || rig::has(pose,rig::LeftItem)))
+            mask=socketMask(*render->mClientInstance.getLocalPlayer());
+        auto result=rig::solveHands({nodes.data(),n},int(key),pose,mask);
         MOVES_STEP(12);
         if (result.layout.kind==rig::Kind::None) { ++rejected;return; }
         climb::apply(result,{nodes.data(),n},turn);
@@ -248,7 +270,7 @@ struct Scope {
         if (result.layout.kind==rig::Kind::Stock) ++stock; else ++epic;
         for (auto p:{rig::LeftItem,rig::RightItem})
             if (result.write[p]) ++socketWrites;
-            else if (compatible && rig::has(pose,p)) ++socketPasses;
+            else if ((mask & (p==rig::RightItem?1u:2u)) && rig::has(pose,p)) ++socketPasses;
     }
 };
 

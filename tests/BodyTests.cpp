@@ -88,8 +88,9 @@ struct Actor {
     int getDimensionId() const { return dimension; }
     bool getStatusFlag(ActorFlags) const { return inUi; }
 };
-bool punchy{},combat{};
-void const* GetModuleHandleW(wchar_t const*) { return punchy?&punchy:nullptr; }
+bool combat{};
+unsigned protectedHands{},socketQueries{};
+unsigned socketMask(Actor&) { ++socketQueries;return protectedHands; }
 bool foreignMode() { return combat; }
 std::atomic<Lookup> lookup{host::lookup};
 std::atomic_uint64_t generation{},stock{},epic{},rejected{},foreign{},socketWrites{},socketPasses{};
@@ -202,17 +203,22 @@ void exercise(fixtures::Input nodes) {
         unchanged();assert(!flags());
         --*id;
     }
-    for (bool protect:{true,false}) {
+    for (unsigned mask:{3u,2u,1u,0u}) {
         receipt=publish();
-        punchy=protect;
-        auto oldSocket=raw(rig::LeftItem);
+        receipt->current.set(slot(Bone::RightItem,Component::Position),{1.,0.,0.});
+        receipt->previous=receipt->current;
+        protectedHands=mask;
+        auto queries=socketQueries;
+        auto oldSocket=raw(rig::LeftItem),oldRight=raw(rig::RightItem);
         auto prior=face::submissions;
         {
             Scope draw(&render,nullptr);
             draw.apply(*component,joints);
             assert(flags()==1 && receipt->applied.load());
             assert(std::abs(raw(rig::LeftArm)[3]-45.f)<1.e-4f);
-            assert((raw(rig::LeftItem)==oldSocket)==(protect && nodes.size()!=75));
+            assert(socketQueries==queries+(nodes.size()!=75?1u:0u));
+            assert((raw(rig::LeftItem)==oldSocket)==((mask&2u) && nodes.size()!=75));
+            assert((raw(rig::RightItem)==oldRight)==((mask&1u) && nodes.size()!=75));
             // A controller changed a pose channel and a cloth pass hid an arm.
             raw(rig::LeftArm)[3]=7.f;
             raw(rig::LeftArm)[6]=0.f;

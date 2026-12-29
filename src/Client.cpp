@@ -119,7 +119,7 @@ void keyInput(ll::event::KeyInputEvent& e) {
     if (!running) return;
     int code=e.keyCode();
     if (code<=0 || code>=int(held.size())) return;
-    bool down=e.isDown(), repeated=held[code].exchange(down);
+    bool down=e.isDown(), repeated=settings::updateKey(held,code,down);
     auto cfg=settings::read();
     if (down && (e.isCancelled() || e.controller().mTextboxIsFocused)) return;
     if (editor::key(code,down,cfg->keys[settings::Edit]) ||
@@ -135,6 +135,7 @@ void keyInput(ll::event::KeyInputEvent& e) {
         if (!repeated) camera::vanillaPerspective(0);
         return;
     }
+    if (settings::modified(held)) return;
     for (int m:{VK_CONTROL,VK_MENU,VK_SHIFT,VK_LWIN,VK_RWIN})
         if ((GetKeyState(m) | GetAsyncKeyState(m)) & 0x8000) return;
     auto action=cfg->action(code,fullKeyboard.load());
@@ -174,7 +175,7 @@ void advance(LocalPlayer& player) {
     std::optional<camera::Settings> preview;
     if (slot==0) {
         fullKeyboard=focus && cfg->hasLookKey() && keyboardLook(client.getOptions());
-        acceptKeys=focus;
+        if (acceptKeys.exchange(focus)!=focus) settings::clearModifiers(held);
         auto bits=pending.exchange(0);
         if (bits && focus && !editor::visible() && !emotes::visible()) {
             handle(bits,*cfg);
