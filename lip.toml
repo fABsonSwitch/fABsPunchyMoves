@@ -1,0 +1,22 @@
+format = 4
+id = "github.com/fABsonSwitch/fABsPunchyMoves"
+version = "0.1.0-dev.12"
+
+[info]
+name = "fABs’ Punchy! Moves"
+description = "Third-person player animations, emotes and adjustable camera views for Minecraft Bedrock."
+tags = ["gameplay"]
+logo = "https://raw.githubusercontent.com/fABsonSwitch/fABsPunchyMoves/v{{version}}/icon.png"
+
+[[variants.""]]
+side = "client"
+platform = "win-x64"
+preserve = ["mods/fABsPunchyMoves/config/moves.json"]
+
+[variants."".deps]
+"github.com/LiteLDev/LeviLamina" = "26.60.14"
+
+[[variants."".assets]]
+type = "zip"
+urls = ["https://{{id}}/releases/download/v{{version}}/fABsPunchyMoves-{{version}}-client.zip"]
+place = [{ src = "fABsPunchyMoves/", dest = "mods/fABsPunchyMoves/" }]

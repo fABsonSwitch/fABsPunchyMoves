@@ -142,6 +142,20 @@ int main() {
     step(6); CHECK(st.item=="bow_charge_right" && pose.value!=charged.value);
     s.usingItem=false; step(); CHECK(st.item=="bow_shoot_right");
     step(24); CHECK(st.item.empty());
+    for (bool left:{false,true}) {
+        start("BOW");s.left=left;s.usingItem=true;step(73);
+        auto hand=left?Bone::LeftItem:Bone::RightItem;
+        auto rotation=pose.get(hand,Component::Rotation);
+        unsigned changes{};
+        for (unsigned i=0;i<20;++i) {
+            step();
+            auto next=pose.get(hand,Component::Rotation);
+            changes+=rotation!=next;rotation=next;
+        }
+        CHECK(changes>=16);
+        s.usingItem=false;step();
+        CHECK(st.item==(left?"bow_shoot_left":"bow_shoot_right"));
+    }
     start("BOW"); s.usingItem=true; step(30);
     s.group="SWORD"; s.usingItem=false; s.attack=true; step(); CHECK(st.item=="sword_attack_1_right");
     start("TRIDENT"); s.usingItem=true; s.left=true; step(9);

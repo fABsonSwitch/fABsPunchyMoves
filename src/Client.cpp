@@ -31,7 +31,7 @@ namespace punchy_moves {
 namespace {
 struct Poses {
     std::uint64_t actor{};
-    int tick{},dimension{};
+    int tick{},dimension{},main{-1},off{-1};
     mutable std::atomic_bool applied{};
     Pose previous,current;
     climb::State wall;
@@ -68,6 +68,36 @@ body::Receipt lookup(body::Frame const& f,Pose& result) noexcept {
     if (!result.authored.any()) return {};
     if (f.turn) *f.turn=p->wall.offset(f.alpha)+p->step.offset(f.alpha);
     return {p,&p->applied};
+}
+// Punchy leaves the native item joints intact and applies the imported
+// item channels at its Java hand pivot, after the animated arm.
+std::uint32_t heldMatrix(std::uint32_t sub,std::uint64_t actor,int tick,int dimension,
+                         int item,std::uint32_t hand,float alpha,float* out) noexcept {
+    if (!out || !running || sub>=frames.size() || !actor || item<0 || hand>1 ||
+        !(alpha>=0.f && alpha<=1.f)) return 0;
+    auto p=frames[sub].load();
+    if (!p || p->actor!=actor || p->tick!=tick || p->dimension!=dimension ||
+        (hand?p->off:p->main)!=item || !p->applied.load() || !(views.query(sub,actor,tick)&1u)) return 0;
+    auto bone=hand?Bone::LeftItem:Bone::RightItem;
+    auto i=slot(bone,Component::Position);
+    auto pose=mix(p->previous,p->current,alpha);
+    if (!pose.authored[i] && !pose.authored[i+1] && !pose.authored[i+2]) return 0;
+    auto const& pos=pose.value[i];
+    auto const& rot=pose.value[i+1];
+    auto const& scale=pose.value[i+2];
+    for (unsigned j=0;j<3;++j)
+        if (!(std::abs(pos[j])<=128. && std::abs(rot[j])<=36000. && std::abs(scale[j])<=16.)) return 0;
+    // HeldItemAnimation.apply in Moves 1.1d. The socket already converts
+    // model pixels to blocks. Compose T(-x,-z,y) Rz(-y) Ry(-z) Rx(-x) S.
+    auto q=rotation::quat({-rot[0],-rot[2],-rot[1]});
+    for (unsigned col=0;col<3;++col) {
+        Vector v{};v[col]=std::max(.001,scale[col]);
+        auto axis=rotation::transform(q,v);
+        for (unsigned row=0;row<3;++row) out[col*4+row]=float(axis[row]);
+        out[col*4+3]=0.f;
+    }
+    out[12]=float(-pos[0]);out[13]=float(-pos[2]);out[14]=float(pos[1]);out[15]=1.f;
+    return 1;
 }
 void clear() {
     std::lock_guard guard(simulation);
@@ -173,6 +203,7 @@ void advance(LocalPlayer& player) {
     if (usable) {
         auto next=std::make_shared<Poses>();
         next->actor=s.actor; next->tick=s.tick; next->dimension=s.dimension;
+        next->main=s.equipment.main;next->off=s.equipment.off;
         next->previous=c.pose(*pack,s,0.f);
         next->current=c.pose(*pack,s,1.f);
         if (s.riding.empty()) {
@@ -220,6 +251,11 @@ LL_TYPE_INSTANCE_HOOK(PlayerTick,ll::memory::HookPriority::Normal,LocalPlayer,&L
 }
 } // namespace
 
+extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_ItemV1(
+    std::uint32_t sub,std::uint64_t actor,int tick,int dimension,int item,
+    std::uint32_t hand,float alpha,float* out) noexcept {
+    return heldMatrix(sub,actor,tick,dimension,item,hand,alpha,out);
+}
 extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_ViewV1(std::uint32_t slot,std::uint64_t actor,int tick) noexcept {
     if (!running || slot>=frames.size()) return 0;
     auto result=views.query(slot,actor,tick);

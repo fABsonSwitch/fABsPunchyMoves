@@ -153,6 +153,33 @@ void exercise(fixtures::Input nodes) {
     auto receipt=publish();
     auto flags=[] { return host::PunchyMoves_ViewV1(1,42,8); };
     assert(flags()==0);
+    {
+        auto p=publish();
+        p->main=81;p->off=82;
+        p->current.set(slot(Bone::RightItem,Component::Position),{1.,2.,3.});
+        p->current.set(slot(Bone::RightItem,Component::Rotation),{0.,0.,20.});
+        p->current.set(slot(Bone::RightItem,Component::Scale),{2.,3.,4.});
+        std::array<float,16> out{};
+        auto ask=[&](int hand,float alpha) {
+            return host::heldMatrix(1,42,8,3,hand?82:81,unsigned(hand),alpha,out.data());
+        };
+        assert(!ask(0,1) && !ask(1,1));
+        p->applied.store(true);
+        assert(ask(0,1) && out[12]==-1.f && out[13]==-3.f && out[14]==2.f && out[15]==1.f);
+        assert(std::abs(out[0]-1.8793852f)<1.e-5f && std::abs(out[2]-.6840403f)<1.e-5f);
+        assert(out[5]==3.f && std::abs(out[8]+1.3680806f)<1.e-5f);
+        assert(ask(0,.5f) && out[12]==-.5f && out[13]==-1.5f && out[14]==1.f);
+        assert(ask(1,1.f) && out[12]==-2.f && out[13]==0.f && out[14]==0.f);
+        auto saved=out;
+        assert(!ask(2,1.f) && !ask(1,-1) && !ask(1,1.1f));
+        for (int i=0;i<7;++i)
+            assert(!host::heldMatrix(i==0?0:1,i==1?43:42,i==2?9:8,i==3?4:3,i==4?82:81,
+                                     i==5?1:0,1.f,i==6?nullptr:out.data()));
+        p->current.set(slot(Bone::RightItem,Component::Scale),{19.,1.,1.});
+        assert(!ask(0,1) && out==saved);
+        host::views.reset();assert(!ask(1,1));
+        receipt=publish();
+    }
     auto& screen=render.mScreenContext;
     for (bool* gate:{&screen.isDrawingFirstPersonObjects,&screen.isCapturingPanorama,&screen.isDrawingUI,
                      &screen.isDrawingPersistentUIElement,&screen.isDrawingEditorSelectionHighlight,

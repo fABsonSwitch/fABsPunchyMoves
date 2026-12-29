@@ -99,6 +99,9 @@ public:
     Priority priority() const noexcept { return owner; }
     double time() const noexcept { return stages.empty() ? 0. : stages.back().age; }
     Clip const* current() const noexcept { return stages.empty() ? nullptr : stages.back().action.clip; }
+    bool expiresIn(double seconds) const {
+        return !stages.empty() && stages.back().action.finished(time()+seconds);
+    }
     bool emotePlaying() const {
         return owner==Priority::Emote && current() && time()<length(*current());
     }

@@ -216,7 +216,9 @@ struct ItemDriver {
         // Java controls the lifespan of a layer independently of the file's
         // loop flag. Pin sustained uses, including a long shield block. Cut
         // loop-tagged hand-in and shot actions at their first boundary.
-        if (clip && !sustained.empty() && clip->loop==Loop::Once)
+        // The bow's held final frame still has a live bow_loop overlay.
+        // Only pin the clock when the current action would actually end.
+        if (!sustained.empty() && actions.expiresIn(dt))
             step=std::clamp(length(*clip)-actions.time()-1.e-7,0.,dt);
         if (clip && sustained.empty() && clip->loop!=Loop::Once && actions.time()+dt>=length(*clip))
             actions.stop(Priority::Item,.12);
