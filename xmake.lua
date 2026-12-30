@@ -1,5 +1,5 @@
 set_project("fABsPunchyMoves")
-local version = "0.1.0-dev.28"
+local version = "0.1.0-dev.29"
 set_version(version)
 add_rules("mode.debug", "mode.release")
 set_runtimes("MD")

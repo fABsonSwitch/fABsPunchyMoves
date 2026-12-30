@@ -12,7 +12,9 @@ struct Frame {
     float alpha{};
     float* turn{}; // Optional render-only body yaw delta supplied by the lookup.
 };
-using Receipt=std::shared_ptr<std::atomic_bool>;
+// The timestamp and draw acceptance travel together. An alpha of zero
+// is a valid draw at the start of a tick. Only -1 means no accepted draw.
+using Receipt=std::shared_ptr<std::atomic<float>>;
 using Lookup = Receipt (*)(Frame const&, Pose&) noexcept;
 
 // The callback returns a fully composed model-space pose. It must not advance

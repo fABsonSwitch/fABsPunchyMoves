@@ -6,6 +6,7 @@
 #include "MovesDiagnostics.h"
 #include "ll/api/memory/Hook.h"
 #include "mc/client/game/IClientInstance.h"
+#include "mc/client/options/IOptionRegistry.h"
 #include "mc/client/gui/screens/ScreenContext.h"
 #include "mc/client/model/models/DataDrivenGeometry.h"
 #include "mc/client/model/models/DataDrivenModel.h"
@@ -226,6 +227,10 @@ struct Scope {
         if (screen.isDrawingFirstPersonObjects || screen.isCapturingPanorama || screen.isDrawingUI ||
             screen.isDrawingPersistentUIElement || screen.isDrawingEditorSelectionHighlight ||
             render->mIsRenderingOnMap || render->mClientInstance.getLocalPlayer()!=player) return;
+        // A nested avatar draw can have a clear hand-pass flag while the
+        // active perspective is still first-person.
+        int view=render->mClientInstance.getOptions().getPlayerViewPerspective();
+        if (view!=1 && view!=2) return;
         auto slot=std::uint32_t(screen.subClientId);
         MOVES_STEP(6);
         if (slot>=4 || !std::isfinite(render->mFrameAlpha)) return;
@@ -283,7 +288,7 @@ struct Scope {
             edit.inheritHead(i,bones[index]);
             put(*bones[index].mTransform,result.target[i]);
         }
-        applied->store(true);
+        applied->store(request.alpha);
         if (result.layout.kind==rig::Kind::Stock) ++stock; else ++epic;
         for (auto p:{rig::LeftItem,rig::RightItem})
             if (result.write[p]) ++socketWrites;

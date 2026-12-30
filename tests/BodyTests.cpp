@@ -63,6 +63,9 @@ struct BaseActorRenderContext {
     struct Client {
         Actor* active{};
         Actor* getLocalPlayer() const { return active; }
+        int view{1};
+        Client const& getOptions() const { return *this; }
+        int getPlayerViewPerspective() const { return view; }
     } mClientInstance;
 };
 struct RenderParams {
@@ -156,6 +159,20 @@ void exercise(fixtures::Input nodes) {
     };
     host::running=true;
     auto receipt=publish();
+    {
+        Sample sample;
+        sample.actor=42;sample.dimension=3;sample.tick=9;
+        assert(receipt->previousDraw(sample)<0.f);
+        receipt->drawn.store(0.f);
+        assert(receipt->previousDraw(sample)==0.f);
+        receipt->drawn.store(.27f);
+        assert(receipt->previousDraw(sample)==.27f);
+        sample.actor=41;assert(receipt->previousDraw(sample)<0.f);
+        sample.actor=42;sample.dimension=1;assert(receipt->previousDraw(sample)<0.f);
+        sample.dimension=3;sample.tick=10;assert(receipt->previousDraw(sample)<0.f);
+        sample.tick=8;assert(receipt->previousDraw(sample)<0.f);
+        receipt=publish();
+    }
     auto flags=[] { return host::PunchyMoves_ViewV1(1,42,8); };
     assert(flags()==0);
     {
@@ -169,7 +186,7 @@ void exercise(fixtures::Input nodes) {
             return host::heldMatrix(1,42,8,3,hand?82:81,unsigned(hand),alpha,out.data());
         };
         assert(!ask(0,1) && !ask(1,1));
-        p->applied.store(true);
+        p->drawn.store(1.f);
         assert(ask(0,1) && out[12]==-1.f && out[13]==-3.f && out[14]==2.f && out[15]==1.f);
         assert(std::abs(out[0]-1.8793852f)<1.e-5f && std::abs(out[2]-.6840403f)<1.e-5f);
         assert(out[5]==3.f && std::abs(out[8]+1.3680806f)<1.e-5f);
@@ -195,6 +212,14 @@ void exercise(fixtures::Input nodes) {
         receipt=publish();
     }
     auto& screen=render.mScreenContext;
+    for (int view:{0,3,-1}) for (bool nested:{true,false}) {
+        render.mClientInstance.view=view;
+        Scope draw(nested?nullptr:&render,&player);
+        draw.apply(*component,joints);
+        draw.submitFace();
+        unchanged();assert(!flags() && !face::submissions);
+    }
+    render.mClientInstance.view=2;
     for (bool* gate:{&screen.isDrawingFirstPersonObjects,&screen.isCapturingPanorama,&screen.isDrawingUI,
                      &screen.isDrawingPersistentUIElement,&screen.isDrawingEditorSelectionHighlight,
                      &render.mIsRenderingOnMap,&player.mRemoved,&player.inUi,&player.spectator,
@@ -217,6 +242,7 @@ void exercise(fixtures::Input nodes) {
         --*id;
     }
     for (unsigned mask:{3u,2u,1u,0u}) {
+        render.mClientInstance.view=(mask%2)?2:1;
         receipt=publish();
         receipt->current.set(slot(Bone::RightItem,Component::Position),{1.,0.,0.});
         receipt->previous=receipt->current;
@@ -230,7 +256,7 @@ void exercise(fixtures::Input nodes) {
         {
             Scope draw(&render,nullptr);
             draw.apply(*component,joints);
-            assert(flags()==1 && receipt->applied.load());
+            assert(flags()==1 && receipt->drawn.load()==render.mFrameAlpha);
             assert(headMode==BoneAnimationRelativeMode::Parent);
             assert(std::abs(raw(rig::LeftArm)[3]-45.f)<1.e-4f);
             assert(socketQueries==queries+(nodes.size()!=75?1u:0u));
@@ -348,8 +374,8 @@ void exercise(fixtures::Input nodes) {
         auto stale=host::lookup({1,42,8,3,.5f},pose);
         assert(stale);
         receipt=publish();
-        stale->store(true);
-        assert(!receipt->applied.load() && !flags());
+        stale->store(.5f);
+        assert(receipt->drawn.load()<0.f && !flags());
         Scope draw(nullptr,&player);
         ++generation;
         draw.apply(*component,joints);

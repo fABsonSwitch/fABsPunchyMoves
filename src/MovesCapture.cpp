@@ -271,7 +271,16 @@ Sample capture(LocalPlayer& p,Bundle const& bundle) {
         s.riding=ride->getTypeName();
         auto v=ride->getPosDelta();
         auto speed=std::hypot(double(v.x),double(v.y),double(v.z));
-        if (speed<=8.) s.vehicleSpeed=speed;
+        if (speed<=8.) {
+            s.vehicleSpeed=speed;
+            auto yaw=ride->getRotation().y;
+            if (ride->hasRuntimeID() && std::isfinite(yaw)) {
+                s.vehicleActor=std::uint64_t(ride->getRuntimeID().rawID);
+                s.vehicleHorizontal=std::hypot(v.x,v.z);
+                s.vehicleVertical=v.y;
+                s.vehicleYaw=yaw;
+            }
+        }
     }
     captureEntry(p,s);
     ambient::Scan music;

@@ -34,5 +34,7 @@ struct Sample {
     // Control axes and displacement differ while coasting or pushing into a wall.
     double inputForward{},inputRight{},vehicleSpeed{-1.};
     bool hasAxes{},flightSprint{};
+    std::uint64_t vehicleActor{};
+    float vehicleHorizontal{},vehicleVertical{},vehicleYaw{};
 };
 } // namespace punchy_moves

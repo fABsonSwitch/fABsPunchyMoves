@@ -302,12 +302,18 @@ class Controller {
     movement::Lean lean;
     bool traversing{};
 
-    void tick(Bundle const& b,Sample const& s) {
+    void tick(Bundle const& b,Sample const& s,float lastDraw=-1.f) {
         bool first=!source;
         using Mode=movement::MotionDriver::Mode;
         auto old=driver.mode;
         bool wasFalling=status.fall>0.;
-        auto base=driver.tick(movement::Rules(b),s,status,first);
+        // Use the exact arm and leg angles that reached the last successful
+        // draw. Do not let the render thread mutate the controller or retain
+        // a pointer into this tick. The root-only lean has no limb channels.
+        std::optional<Pose> rendered;
+        if (lastDraw>=0.f && lastDraw<=1.f && old==Mode::Air && s.grounded && s.sprint && !first)
+            rendered=greeting.at(previous,current,lastDraw);
+        auto base=driver.tick(movement::Rules(b),s,status,first,rendered?&*rendered:nullptr);
         bool air=driver.mode==Mode::Air && driver.entry.variant==dive::Variant::None;
         bool takeoff=!first && old==Mode::Ground && air && s.vertical>.04;
         bool onset=!first && (old==Mode::Fly || (status.fall>0. && !wasFalling));
@@ -343,6 +349,7 @@ public:
         return greeting;
     }
     movement::LeanFrame leanFrame() const noexcept { return lean.frame; }
+    movement::RideFrame rideFrame() const noexcept { return driver.passenger.frame; }
     bool emotePlaying() const noexcept { return items.greetings.emotePlaying(); }
     ControllerState const& state() const noexcept { return status; }
     // An input event belongs to a simulation step. A repeated render or
@@ -350,15 +357,15 @@ public:
     bool advances(Bundle const& b,Sample const& s) const noexcept {
         return source!=&b || s.actor!=last.actor || s.dimension!=last.dimension || s.tick!=last.tick;
     }
-    Pose pose(std::shared_ptr<Bundle const> const& owner,Sample const& s,float partial) {
+    Pose pose(std::shared_ptr<Bundle const> const& owner,Sample const& s,float partial,float lastDraw=-1.f) {
         if (!owner) { reset();return {}; }
         // Retain the old bundle until the reset on source change. Its
         // address cannot be recycled while this controller still uses it.
-        auto out=pose(*owner,s,partial);
+        auto out=pose(*owner,s,partial,lastDraw);
         if (source && !greeting.sourceOwner) greeting.sourceOwner=owner;
         return out;
     }
-    Pose pose(Bundle const& b,Sample const& s,float partial) {
+    Pose pose(Bundle const& b,Sample const& s,float partial,float lastDraw=-1.f) {
         if (s.foreign || s.spectator || !std::isfinite(s.forward) || !std::isfinite(s.right) ||
             !std::isfinite(s.vertical) || !std::isfinite(s.fallDistance) || !std::isfinite(s.projectedFall) ||
             !std::isfinite(s.pitch) || !std::isfinite(s.useSpeed) || !std::isfinite(s.directionMagnitude)) {
@@ -375,7 +382,7 @@ public:
             gap.instant={};
             for (std::int64_t i=1;i<delta;++i) { ++gap.tick; tick(b,gap); }
         }
-        if (!source || delta>0) tick(b,s);
+        if (!source || delta>0) tick(b,s,source && delta==1?lastDraw:-1.f);
         return greeting.at(previous,current,std::isfinite(partial)?detail::fraction(partial):1.);
     }
 };

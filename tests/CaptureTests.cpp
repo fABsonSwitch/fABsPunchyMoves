@@ -109,7 +109,15 @@ struct MobHurtTimeComponent {int mValue{};};
 struct Context:MoveInputComponent,MobHurtTimeComponent {
     template<typename T> T* tryGetComponent(){return this;}
 };
-struct Ride {std::string id;std::string const& getTypeName(){return id;} Vec3 getPosDelta() const{return {.18f,.24f,0.f};}};
+struct Ride {
+    std::string id;
+    std::string const& getTypeName(){return id;}
+    Vec3 getPosDelta() const{return {.18f,.24f,0.f};}
+    struct Identity { std::uint64_t rawID; };
+    bool hasRuntimeID() const { return true; }
+    Identity getRuntimeID() const { return {731}; }
+    Vec3 getRotation() const { return {0,34,0}; }
+};
 class LocalPlayer {
 public:
     struct ID {std::uint64_t rawID{0xB10CFFFF80000031ULL};} id;
@@ -248,6 +256,8 @@ int main(){
     p.shallow=false;assert(next().crawling);p.crawl=false;
     Ride boat{"minecraft:oak_boat"};p.rider=&boat;auto passenger=next();p.rider=nullptr;
     assert(passenger.riding==boat.id && std::abs(passenger.vehicleSpeed-.3)<1.e-5);
+    assert(passenger.vehicleActor==731 && passenger.vehicleYaw==34.f &&
+           passenger.vehicleVertical==.24f && passenger.vehicleHorizontal==.18f);
     std::array pairs{
         "SWORD iron_sword","PICKAXE golden_pickaxe","AXE wooden_axe","HOE copper_hoe","SHOVEL diamond_shovel",
         "SHIELD shield","MACE mace","FLINT flint_and_steel","SHEARS shears","CROSSBOW crossbow","MAP filled_map",

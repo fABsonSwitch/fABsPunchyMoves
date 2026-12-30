@@ -19,6 +19,48 @@ int main() {
     std::string bytes((std::istreambuf_iterator<char>(std::cin)),{});
     auto bundle=parse(bytes);
     {
+        // A render can end at the very start of a tick. It still counts
+        // for handoff, and a repeat callback cannot replace that receipt.
+        using namespace movement;
+        auto select=[&](float alpha,int duration) {
+            Controller c;
+            Sample x;
+            x.actor=42;x.forward=.28;x.sprint=true;
+            for (int i=0;i<75;++i) {
+                ++x.tick;
+                c.pose(bundle,x,1.f);
+            }
+            x.grounded=false;x.vertical=.3;
+            for (int i=0;i<duration;++i) {
+                ++x.tick;
+                c.pose(bundle,x,1.f);
+                x.vertical=-.12;
+            }
+            auto prior=c.pose(bundle,x,alpha);
+            auto jump=resolve(bundle,std::string(c.state().locomotion));
+            auto phase=c.state().phase;
+            ++x.tick;x.grounded=true;x.vertical=0.;
+            c.pose(bundle,x,0.f,alpha);
+            double chosen=c.state().phase;
+            c.pose(bundle,x,1.f,1.f-alpha);
+            Gait gait;
+            gait.layer(resolve(bundle,"normal_forward"),1.2);
+            gait.layer(resolve(bundle,"nf_add"),1.);
+            gait.layer(resolve(bundle,"sprint_add"),1.);
+            double step=.05*1.5833334;
+            auto expected=gait.match(unit(phase+step),step,{jump,.05*(duration-1),.05*duration,&prior});
+            if (!jump || std::abs(expected-chosen)>1.e-5 || c.state().phase!=chosen) return -1.;
+            return chosen;
+        };
+        int changed{};
+        for (int ticks:{4,6,9,12,14}) {
+            auto start=select(0.f,ticks),middle=select(.5f,ticks),end=select(1.f,ticks);
+            CHECK(start>=0. && middle>=0. && end>=0.);
+            if (start!=end) ++changed;
+        }
+        CHECK(changed>0);
+    }
+    {
         using namespace movement;
         CHECK(matchPhase(.3f,[](float){return .88;})==.3f);
         CHECK(matchPhase(.4f,[](float){return std::numeric_limits<double>::infinity();})==.4f);
@@ -397,6 +439,24 @@ int main() {
         raw.forward=0.;raw.vehicleSpeed=.2;
         for (int i=0;i<4;++i) draw();
         CHECK(state.locomotion=="sprint_nautilus");
+        raw.vehicleActor=8;raw.vehicleHorizontal=.18f;raw.vehicleVertical=.12f;
+        raw.tick=901;raw.vehicleYaw=179.f;
+        draw();
+        CHECK(d.passenger.offset==10.f && d.passenger.frame.actor==8);
+        CHECK(d.passenger.frame.before.pitch==0.f && d.passenger.frame.after.bank==0.f);
+        CHECK(std::abs(d.passenger.frame.after.pitch+2.73696f)<.001f);
+        auto first=d.passenger.frame.after;
+        raw.vehicleYaw=-171.f;
+        draw();
+        CHECK(d.passenger.frame.after.pitch==first.pitch && d.passenger.frame.after.bank==0.f);
+        ++raw.tick;draw();
+        CHECK(std::abs(d.passenger.frame.after.bank+1.08856f)<.001f);
+        auto f=d.passenger.frame;
+        CHECK(f.at(.5f).bank==.5f*f.after.bank && f.at(1.2f).pitch==f.after.pitch);
+        raw.vehicleActor=9;++raw.tick;draw();
+        CHECK(d.passenger.frame.before.pitch==0.f && d.passenger.frame.after.bank==0.f);
+        raw.riding="minecraft:oak_boat";++raw.tick;draw();
+        CHECK(!d.passenger.frame.actor && d.passenger.offset==0.f);
     }
 
     // Crawling cancels standing layers, including the old crouch and

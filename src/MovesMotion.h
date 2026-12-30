@@ -191,6 +191,77 @@ inline float wrapDegrees(float degrees) {
     return r>=180.f?r-360.f:r< -180.f?r+360.f:r;
 }
 
+// A render snapshot owns no actor or bundle pointers. Only the current
+// passenger rule may tilt the rider. A mount swap starts neutral.
+struct RideFrame {
+    struct Tilt { float pitch{},bank{}; } before,after;
+    std::uint64_t actor{};
+    Tilt at(float alpha) const {
+        auto f=[&](float a,float b) { return a+(b-a)*std::clamp(alpha,0.f,1.f); };
+        return {f(before.pitch,after.pitch),f(before.bank,after.bank)};
+    }
+    void apply(Pose& p,float alpha) const {
+        if (!actor || p.authored.none()) return;
+        auto a=at(alpha);
+        if (std::abs(a.pitch)<=.001f) a.pitch=0.f;
+        if (std::abs(a.bank)<=.001f) a.bank=0.f;
+        if (a.pitch==0.f && a.bank==0.f) return;
+        // The renderer banks around the seat before the (-1,-1,1)
+        // model scale and -1.501 block avatar translation.
+        auto tilt=rotation::multiply(rotation::quat({-a.pitch,0.,0.}),rotation::quat({0.,0.,a.bank}));
+        auto i=slot(Bone::Root,Component::Position);
+        auto v=p.value[i];
+        constexpr double pivot=1.501*16.;
+        auto pos=rotation::transform(tilt,{v[0],-v[1]-pivot,v[2]});
+        p.set(i,{pos[0],-pos[1]-pivot,pos[2]});
+        p.set(i+1,rotation::angles(rotation::multiply(tilt,rotation::quat(p.value[i+1]))));
+    }
+};
+
+struct Passenger {
+    RideFrame frame;
+    float lastYaw{},turnRate{},offset{};
+    int tick{};
+    void update(Rules const& r,Sample const& s,float threshold) {
+        auto group=detail::find(r.defaults,"passenger_state");
+        auto dynamics=group?detail::find(*group,"dynamics"):nullptr;
+        if (!dynamics) { *this={}; return; }
+        auto setting=[&](char const* k,float def) {
+            return float(detail::setting(*dynamics,k,def));
+        };
+        bool same=frame.actor && frame.actor==s.vehicleActor;
+        if (same && tick==s.tick) return;
+        if (!same) *this={};
+        tick=s.tick;
+        offset=setting("rider_vertical_offset",0.f);
+        if (!s.vehicleActor) return;
+        frame.actor=s.vehicleActor;
+        frame.before=frame.after;
+        auto gain=[](float lo,float hi,float v) {
+            float t=std::clamp((v-lo)/(hi-lo),0.f,1.f);
+            return t*t*(3.f-2.f*t);
+        };
+        float lo=std::max(.02f,.65f*threshold);
+        float forward=gain(lo,std::max(lo+.001f,threshold),s.vehicleHorizontal);
+        float vertical=gain(.015f,std::max(.04f,.5f*threshold),std::abs(s.vehicleVertical));
+        float degrees=std::max(0.f,setting("vertical_tilt_degrees",0.f));
+        float pitch=-s.vehicleVertical*std::max(0.f,setting("vertical_sensitivity",4.f))*degrees;
+        float dy=wrapDegrees(s.vehicleYaw-lastYaw);
+        float turn=same && forward>0.f && std::abs(dy)>=.2f?dy*forward:0.f;
+        turnRate+=(turn==0.f?.45f:.28f)*(turn-turnRate);
+        if (std::abs(turnRate)<.05f) turnRate=0.f;
+        lastYaw=s.vehicleYaw;
+        float bank=std::max(0.f,setting("bank_degrees",0.f));
+        float target=-turnRate*std::max(0.f,setting("bank_sensitivity",1.f));
+        float response=std::max(.1f,setting("response",5.f));
+        float factor=1.f-float(std::exp(double(-response/20.f)));
+        auto& a=frame.after;
+        a.pitch+=factor*(std::clamp(pitch,-degrees,degrees)*vertical-a.pitch);
+        a.bank+=factor*(std::clamp(target,-bank,bank)-a.bank);
+    }
+};
+
+
 template<class Score>
 float matchPhase(float phase,Score&& score) {
     float best=phase;
@@ -670,6 +741,7 @@ struct MotionDriver {
     CreativeFlight creative;
     Swim swim;
     double passengerMoving{};
+    Passenger passenger;
     double time{}, jumpTime{}, landTime{}, climbTime{}, deepest{}, fastest{};
     bool foot{};
     Carry carry;
@@ -687,7 +759,7 @@ struct MotionDriver {
         if (s.crawling) return Mode::Crawl;
         return s.grounded?Mode::Ground:Mode::Air;
     }
-    Pose tick(Rules const& r,Sample const& s,ControllerState& state,bool first) {
+    Pose tick(Rules const& r,Sample const& s,ControllerState& state,bool first,Pose const* rendered=nullptr) {
         auto old=mode;
         auto prior=entry.variant;
         bool wasLoop=entry.looping;
@@ -697,6 +769,8 @@ struct MotionDriver {
         // Entry completion allows an actual swim. A wading player or a
         // passenger must never stay in the stroke loop just from contact.
         if (entry.looping) mode=Mode::Swim;
+        if (mode!=Mode::Ride) passenger={};
+        else if (passenger.frame.actor!=s.vehicleActor) passengerMoving=0.;
         if (mode!=old) {
             time=0.;
             if (!first) carry.capture(displayed);
@@ -711,7 +785,7 @@ struct MotionDriver {
         bool dryJump=entry.variant==dive::Variant::None && !s.swimming && !s.underwater;
         Contact match;
         if (mode==Mode::Ground && old==Mode::Air && dryJump && !first && !s.usingItem && !s.mining && !s.attack)
-            match={jump,beforeJump,jumpTime,&displayed};
+            match={jump,beforeJump,jumpTime,rendered?rendered:&displayed};
         auto p=ground.tick(r,s,state,mode==Mode::Ground,mode==Mode::Crawl,first,
                            old==Mode::Ground && !jump && !land,mode==Mode::Air && dryJump && !state.fall,match);
         double horizontal=std::hypot(s.forward,s.right);
@@ -862,10 +936,27 @@ struct MotionDriver {
                 double target=moving?smooth((v/threshold-.65)/.35):0.;
                 passengerMoving=approach(passengerMoving,target,6.);
                 auto weight=smoother(passengerMoving);
-                if (idle && moving) {
-                    p=mix(frame(idle,time),frame(moving,time),weight);
-                    state.locomotion=name(weight>.5?moving:idle);
-                } else use(idle?idle:moving,time);
+                passenger.update(r,s,float(threshold));
+                p={};
+                if (auto seat=r.clip("passenger_state","pose")) {
+                    p=frame(seat,time);
+                    auto origin=frame(seat,0.).get(Bone::Root,Component::Position);
+                    auto pos=p.get(Bone::Root,Component::Position);
+                    pos[1]-=origin[1];
+                    p.set(slot(Bone::Root,Component::Position),pos);
+                    state.locomotion=name(seat);
+                }
+                if (idle || moving) {
+                    auto power=detail::fraction(r.number("passenger_state","idle_strength",1.));
+                    if (idle) add(p,frame(idle,time),(1.-weight)*power);
+                    if (moving) add(p,frame(moving,time),weight);
+                    state.locomotion=name(!idle || weight>.5?moving:idle);
+                }
+                if (passenger.offset!=0.f) {
+                    auto pos=p.get(Bone::Root,Component::Position);
+                    pos[1]-=passenger.offset;
+                    p.set(slot(Bone::Root,Component::Position),pos);
+                }
             } else if (mode==Mode::NativeSeat) {
                 p={};state.locomotion={};state.motion=Motion::Standing;
             } else if (mode==Mode::Glide) {

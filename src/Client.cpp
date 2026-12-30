@@ -36,10 +36,16 @@ editor::GuideTimer guide;
 struct Poses {
     std::uint64_t actor{};
     int tick{},dimension{},main{-1},off{-1};
-    mutable std::atomic_bool applied{};
+    mutable std::atomic<float> drawn{-1.f};
+    float previousDraw(Sample const& sample) const {
+        if (actor!=sample.actor || dimension!=sample.dimension ||
+            std::int64_t(tick)+1!=sample.tick) return -1.f;
+        return drawn.load();
+    }
     Pose previous,current;
     GreetingWindow greeting;
     movement::LeanFrame lean;
+    movement::RideFrame ride;
     climb::State wall;
     turn::Steps step;
 };
@@ -69,12 +75,14 @@ body::Receipt lookup(body::Frame const& f,Pose& result) noexcept {
         trace::write("Tick difference",p->tick,f.tick,p->actor,f.actor);
 #endif
     if (!p || p->actor!=f.actor || p->tick!=f.tick || p->dimension!=f.dimension) return {};
+    if (!std::isfinite(f.alpha)) return {};
     result=p->greeting.at(p->previous,p->current,f.alpha);
     p->lean.apply(result,f.alpha);
+    p->ride.apply(result,f.alpha);
     // An old draw must never claim ownership of a newer actor or tick.
     if (!result.authored.any()) return {};
     if (f.turn) *f.turn=p->wall.offset(f.alpha)+p->step.offset(f.alpha);
-    return {p,&p->applied};
+    return {p,&p->drawn};
 }
 // A mode change can arrive after the last body pass in this tick.
 bool animationAvailable() {
@@ -89,7 +97,7 @@ std::uint32_t heldMatrix(std::uint32_t sub,std::uint64_t actor,int tick,int dime
         !(alpha>=0.f && alpha<=1.f)) return 0;
     auto p=frames[sub].load();
     if (!p || p->actor!=actor || p->tick!=tick || p->dimension!=dimension ||
-        (hand?p->off:p->main)!=item || !p->applied.load() || !(views.query(sub,actor,tick)&1u) ||
+        (hand?p->off:p->main)!=item || p->drawn.load()<0.f || !(views.query(sub,actor,tick)&1u) ||
         !animationAvailable()) return 0;
     auto bone=hand?Bone::LeftItem:Bone::RightItem;
     auto i=slot(bone,Component::Position);
@@ -249,12 +257,13 @@ void advance(LocalPlayer& player) {
         auto next=std::make_shared<Poses>();
         next->actor=s.actor; next->tick=s.tick; next->dimension=s.dimension;
         next->main=s.equipment.main;next->off=s.equipment.off;
-        next->previous=c.pose(pack,s,0.f);
+        auto old=frames[slot].load();
+        next->previous=c.pose(pack,s,0.f,old?old->previousDraw(s):-1.f);
         next->current=c.pose(pack,s,1.f);
         next->greeting=c.greetingWindow();
         next->lean=c.leanFrame();
+        next->ride=c.rideFrame();
         if (s.riding.empty()) {
-            auto old=frames[slot].load();
             bool resume=old && old->actor==s.actor && old->dimension==s.dimension && old->tick<=s.tick;
             int elapsed=resume?int(std::min<std::int64_t>(5,std::int64_t(s.tick)-old->tick)):1;
             bool lock=preview.value_or(cfg->camera).ladderBodyLock && s.climbing;
@@ -314,7 +323,7 @@ extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_ViewV1(std::uint32_t 
     auto result=views.query(slot,actor,tick);
     if (result && !animationAvailable()) return 0;
     auto poses=frames[slot].load();
-    if (!poses || poses->actor!=actor || poses->tick!=tick || !poses->applied.load()) result&=~1u;
+    if (!poses || poses->actor!=actor || poses->tick!=tick || poses->drawn.load()<0.f) result&=~1u;
     return camera::applied(slot,actor,tick) ? result|2u : result;
 }
 
