@@ -27,6 +27,17 @@ Development builds target LeviLamina 26.60.14 for the Windows client. Put the en
 
 Punchy! handles first-person hands separately. With Epic Fight installed, use a build that exposes the current combat mode. Moves leaves combat animation to Epic Fight. See [compatibility and testing](GAPS.md) for outstanding checks.
 
+## Changing the animation pack
+
+The installed default is Fluid & Foolish. Back up `config/animations.bundle` with Minecraft closed. To use a different Moves pack, convert its ZIP with `tools/moves_import.py` and the matching Java JAR. Copy the resulting `animations.bundle` into `mods/fABsPunchyMoves/config/` and restart Minecraft. Restore the backup to switch back. Keep a separate copy of custom bundles before updating the mod.
+
+```powershell
+python -B tools/moves_import.py MyPack.zip punchy-moves-1.1d-fabric-26.4.jar --output build/local/animations.bundle
+```
+
+For a pack that changes only a few animations, start with a complete base ZIP and add `--overlay MyOverrides.zip`. Repeat the option in increasing priority order. The last ZIP supplying a file wins at that path. Files in `assets/punchy_moves/animations/` and `assets/punchy_moves/compat/` are read in name order. If two files define the same clip, the later filename wins. Use a compatible version 2 rules file and the [supported bones and curves](SCHEMA.md). The converter reads data only. A pack that needs additional code or a different skeleton may require a custom adapter.
+
+
 ## Building locally
 
 Use Xmake, Visual Studio with the C++ and Clang tools, and Python 3.11 or newer. The importer reads the supplied data locally. Only use files you have permission to use and distribute.

@@ -4,6 +4,7 @@ The default command prints counts. The library returns the data in memory.
 """
 import argparse
 from collections import Counter
+from contextlib import ExitStack
 import hashlib
 import json
 import math
@@ -105,17 +106,38 @@ def clip(name, source, data):
             "blend": weight, "tracks": tracks, "cues": cues}
 
 
-def documents(archive, wanted):
-    with ZipFile(archive) as z:
-        names = z.namelist()
-        if len(names) != len(set(names)):
-            raise ValueError("Duplicate archive member")
-        selected = sorted(k for k in names if wanted(k))
-        if sum(z.getinfo(k).file_size for k in selected) > MAX_BYTES:
+def documents(archive, wanted, overlays=()):
+    # ResourceManager first picks the highest-priority file at each path.
+    # AnimationLibrary then reads the winning identifiers in lexical order.
+    with ExitStack() as stack:
+        sources = {}
+        for path in (archive, *overlays):
+            z = stack.enter_context(ZipFile(path))
+            names = z.namelist()
+            if len(names) != len(set(names)):
+                raise ValueError("Duplicate archive member")
+            for name in names:
+                if wanted(name):
+                    sources[name] = z
+        if sum(z.getinfo(k).file_size for k, z in sources.items()) > MAX_BYTES:
             raise ValueError("Animation data over budget")
-        for key in selected:
-            yield key, json.loads(z.read(key).decode("utf-8-sig"), object_pairs_hook=unique,
+        for key in sorted(sources):
+            yield key, json.loads(sources[key].read(key).decode("utf-8-sig"), object_pairs_hook=unique,
                                   parse_constant=invalid, parse_float=lambda x: finite(float(x)))
+
+
+def add_rules(target, incoming, path=()):
+    # Distinct compat files contribute bindings. An emote list contributes
+    # new entries, while scalar actions and animation arrays are last-wins.
+    for key, value in incoming.items():
+        previous = target.get(key)
+        if isinstance(previous, dict) and isinstance(value, dict):
+            add_rules(previous, value, path + (key,))
+        elif path == ("emotes",) and key == "entries" and isinstance(previous, list) and isinstance(value, list):
+            previous.extend(value)
+        else:
+            target[key] = value
+
 
 
 def digest(path):
@@ -123,40 +145,55 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def load(pack, jar):
+def load(pack, jar, overlays=()):
+    overlays = tuple(overlays)
     meta = dict(documents(jar, lambda k: k == "fabric.mod.json")).get("fabric.mod.json", {})
     if meta.get("id") != "punchy_moves" or not isinstance(meta.get("version"), str):
         raise ValueError("Expected a Punchy Moves Fabric manifest")
-    bindings = ROOT + "compat/develop.json"
+    bindings = ROOT + "compat/"
     prefix = ROOT + "animations/"
+
     def selected(key):
-        return key == bindings or key.startswith(prefix) and key.endswith(".animation.json")
+        return key.startswith((bindings, prefix)) and key.endswith(".json")
+
     clips = {}
-    compat = None
-    for name, doc in documents(pack, selected):
-        if name == bindings:
-            compat = doc
+    compat = {}
+    for name, doc in documents(pack, selected, overlays):
+        if not isinstance(doc, dict):
+            raise ValueError(f"Expected a JSON object in {name}")
+        if name.startswith(bindings):
+            if doc.get("format_version") != 2:
+                raise ValueError(f"Expected compat version 2 in {name}")
+            add_rules(compat, doc)
             continue
-        if set(doc) != {"format_version", "animations"} or doc["format_version"] != "1.8.0":
+        animations = doc.get("animations", {})
+        if not isinstance(animations, dict):
             raise ValueError(f"Unexpected animation format {name}")
-        for identity, raw in doc["animations"].items():
-            if identity in clips:
-                raise ValueError(f"Duplicate clip {identity!r}")
+        for identity, raw in animations.items():
+            if not isinstance(raw, dict):
+                raise ValueError(f"Expected a clip object in {name}")
             clips[identity] = clip(identity, name, raw)
-    if not clips or not isinstance(compat, dict) or compat.get("format_version") != 2:
+    if not clips or not compat:
         raise ValueError("Expected animation files and compat version 2")
     for field in ("defaults", "item_groups", "empty_hand", "cameras", "emotes"):
-        if not isinstance(compat.get(field), dict):
-            raise ValueError(f"Missing compat section {field}")
+        if not isinstance(compat.setdefault(field, {}), dict):
+            raise ValueError(f"Invalid compat section {field}")
+    if not isinstance(compat["defaults"].get("animations"), dict):
+        raise ValueError("Missing default animations")
+    if not isinstance(compat["emotes"].setdefault("entries", []), list):
+        raise ValueError("Invalid emote list")
     ids = set()
     for entry in compat["emotes"]["entries"]:
-        if not entry["id"] or entry["id"] in ids or entry["animation"] not in clips:
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"] or \
+                entry["id"] in ids or not isinstance(entry.get("animation"), str) or entry["animation"] not in clips:
             raise ValueError("Duplicate or unresolved emote")
         ids.add(entry["id"])
-    return {"schema": SCHEMA, "source": {"mod": meta["id"], "version": meta["version"],
-            "minecraft": meta["depends"]["minecraft"], "pack_sha256": digest(pack),
-            "jar_sha256": digest(jar)}, "rig": list(RIG), "clips": list(clips.values()),
-            "compat": compat}
+    source = {"mod": meta["id"], "version": meta["version"], "minecraft": meta["depends"]["minecraft"],
+              "pack_sha256": digest(pack), "jar_sha256": digest(jar)}
+    if overlays:
+        source["overlay_sha256"] = [digest(z) for z in overlays]
+    return {"schema": SCHEMA, "source": source, "rig": list(RIG), "clips": list(clips.values()), "compat": compat}
+
 
 
 def candidates(name, ids):
@@ -206,15 +243,17 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("pack", type=Path)
     args.add_argument("jar", type=Path)
+    args.add_argument("--overlay", type=Path, action="append", default=[],
+                      help="Add an animation pack above the base pack, in order of increasing priority")
     args.add_argument("--output", type=Path, help="Write a local animation bundle for the client")
     opts = args.parse_args()
-    bundle = load(opts.pack, opts.jar)
+    bundle = load(opts.pack, opts.jar, opts.overlay)
     if opts.output:
         import tempfile
         data = encode(bundle)
         if not 0 < len(data) <= 64 * 1024 * 1024:
             raise ValueError("Animation bundle exceeds the client size limit")
-        if opts.output.resolve() in (opts.pack.resolve(), opts.jar.resolve()):
+        if opts.output.resolve() in {p.resolve() for p in (opts.pack, opts.jar, *opts.overlay)}:
             raise ValueError("Output cannot replace an input")
         opts.output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=opts.output.parent, delete=False) as f:

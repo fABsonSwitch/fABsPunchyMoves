@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from zipfile import ZipFile
 
@@ -53,6 +54,50 @@ class Format(unittest.TestCase):
                 imp.frames(channel, "position")
         with self.assertRaises(ValueError):
             imp.clip("x", "f", {"bones": {"cape": {"position": [1, 2, 3]}}})
+
+    def test_pack_stack(self):
+        def archive(path, members):
+            with ZipFile(path, "w") as z:
+                for name, value in members.items():
+                    z.writestr(name, json.dumps(value))
+            return path
+
+        def step(height):
+            return {"animations": {"rise": {"bones": {"root": {"position": [0, height, 0]}}}}}
+
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            jar = archive(folder / "moves.jar", {"fabric.mod.json": {
+                "id": "punchy_moves", "version": "1.1+d", "depends": {"minecraft": "26.4"}}})
+            base = archive(folder / "base.zip", {
+                imp.ROOT + "animations/z/step.json": step(2),
+                imp.ROOT + "animations/a/step.json": step(1),
+                imp.ROOT + "compat/nested/ride.json": {
+                    "format_version": 2, "defaults": {"animations": {
+                        "climbing": {"clip": "rise", "timer_scale": 8, "timer_effect": "vertical_delta"}}}}})
+            before = imp.load(base, jar)
+            self.assertEqual(before["clips"][0]["tracks"]["root"]["position"][0][1], [0, 2, 0])
+            self.assertEqual(before["compat"]["emotes"]["entries"], [])
+            self.assertNotIn("overlay_sha256", before["source"])
+            middle = archive(folder / "middle.zip", {
+                imp.ROOT + "animations/z/step.json": step(3),
+                imp.ROOT + "compat/tune.json": {"format_version": 2, "defaults": {
+                    "animations": {"climbing": {"clip": "rise", "timer_scale": 3}}}}})
+            top = archive(folder / "top.zip", {
+                imp.ROOT + "animations/z/step.json": step(4),
+                imp.ROOT + "animations/a/step.json": step(5),
+                "assets/other/animations/x.json": step(90)})
+            after = imp.load(base, jar, [middle, top])
+            self.assertEqual(after["source"]["overlay_sha256"], [imp.digest(middle), imp.digest(top)])
+            self.assertEqual(after["clips"][0]["tracks"]["root"]["position"][0][1], [0, 4, 0])
+            self.assertEqual(after["compat"]["defaults"]["animations"]["climbing"],
+                             {"clip": "rise", "timer_scale": 3, "timer_effect": "vertical_delta"})
+            self.assertEqual(imp.load(base, jar, [top, middle])["clips"][0]["tracks"]["root"]["position"][0][1],
+                             [0, 3, 0])
+            if PROBE.is_file():
+                verified = native(after)
+                self.assertEqual(verified.returncode, 0, verified.stderr)
+
 
     def test_duplicate_json_fields(self):
         archive = io.BytesIO()
