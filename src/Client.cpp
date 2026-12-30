@@ -406,9 +406,12 @@ void advance(LocalPlayer& player) {
     } else peers[slot].reset();
 
     auto s=capture(player,*pack);
-    s.foreign=!available;
-    camera::publish(slot,player,s,preview.value_or(cfg->camera),mode,focus || preview.has_value());
     // An accepted Epic Fight emote claims the body without switching cameras.
+    auto updateCamera=[&](movement::SwimHeightFrame const& swimming) {
+        s.foreign=!available;
+        camera::publish(slot,player,s,preview.value_or(cfg->camera),mode,focus || preview.has_value(),swimming);
+        s.foreign=!usable;
+    };
     s.foreign=!usable;
     if (!available) gestureExit[slot]={};
     else if (gesture) gestureExit[slot].held(s);
@@ -428,6 +431,7 @@ void advance(LocalPlayer& player) {
         next->ride=c.rideFrame();
         next->cart=c.cartFrame();
         next->swimming=c.swimFrame();
+        updateCamera(next->swimming);
         if (s.riding.empty()) {
             bool resume=old && old->actor==s.actor && old->dimension==s.dimension && old->tick<=s.tick;
             int elapsed=resume?int(std::min<std::int64_t>(5,std::int64_t(s.tick)-old->tick)):1;
@@ -442,6 +446,7 @@ void advance(LocalPlayer& player) {
         present=next->previous.authored.any() || next->current.authored.any();
         frames[slot].store(std::move(next));
     } else {
+        updateCamera({});
         if (frames[slot].exchange(nullptr)) c.reset();
     }
     face::publish(slot,player,s,usable && c.emotePlaying());

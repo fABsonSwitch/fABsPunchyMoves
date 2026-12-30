@@ -1,5 +1,6 @@
 #include "MovesAim.h"
 #include "MovesCameraState.h"
+#include "MovesMotion.h"
 #include <atomic>
 #include <cstdlib>
 #include <iostream>

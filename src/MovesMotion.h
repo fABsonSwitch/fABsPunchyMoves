@@ -672,20 +672,30 @@ struct SwimHeightFrame {
         double feet{},eye{},surface{Waterline::missing},amount{},edge{};
     } before,after;
     double reference{},scale{1.},depth{.12};
+    static double blend(double a,double b,double t) {
+        auto w=std::lerp(a,b,t);
+        return w*w*(3.-2.*w);
+    }
     double offset(double partial) const {
         auto t=std::clamp(partial,0.,1.);
-        auto blend=[&](double a,double b) {
-            auto w=std::lerp(a,b,t);
-            return w*w*(3.-2.*w);
-        };
-        double weight=blend(before.amount,after.amount);
+        double weight=blend(before.amount,after.amount,t);
         if (!weight || !(scale>1.e-5)) return 0.;
         auto target=std::lerp(before.eye,after.eye,t)-.2*scale;
         if (std::isfinite(before.surface) && std::isfinite(after.surface)) {
             auto contact=std::lerp(before.surface,after.surface,t)-std::lerp(before.feet,after.feet,t)-depth*scale;
-            target=std::lerp(target,contact,blend(before.edge,after.edge));
+            target=std::lerp(target,contact,blend(before.edge,after.edge,t));
         }
         return (target-reference*scale)*weight;
+    }
+    // The shoulder camera follows the same animated torso waterline.
+    // The native eye used for interaction reach stays at its real position.
+    double cameraShift(double eyeY,double partial) const {
+        if (!(partial>=0. && partial<=1. && scale>1.e-5 && scale<=16.)) return 0.;
+        double weight=blend(before.amount,after.amount,partial);
+        if (!weight) return 0.;
+        double feet=std::lerp(before.feet,after.feet,partial);
+        double change=(feet+(reference+.2)*scale-eyeY)*weight+offset(partial);
+        return std::abs(change)<=4.*scale ? change:0.;
     }
     void apply(Pose& pose,double partial) const {
         if (!(scale>1.e-5) || !pose.authored.any()) return;

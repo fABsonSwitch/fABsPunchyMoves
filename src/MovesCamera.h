@@ -6,6 +6,7 @@ class LocalPlayer;
 namespace punchy_moves {
 struct Bundle;
 struct Sample;
+namespace movement { struct SwimHeightFrame; }
 namespace camera {
 struct Settings {
     bool enabled{true};
@@ -26,7 +27,8 @@ void reset();
 // Call on the local client tick, including while suspended. No player pointers
 // are retained across calls. Reset on world exit and player replacement.
 void publish(unsigned slot, ::LocalPlayer& player, Sample const& sample,
-             Settings const& settings, ModeSignal epic, bool activeWorld);
+             Settings const& settings, ModeSignal epic, bool activeWorld,
+             movement::SwimHeightFrame const& swimming);
 bool orbiting(unsigned slot, std::uint64_t actor, int tick);
 bool applied(unsigned slot, std::uint64_t actor, int tick);
 bool hideAvatar(unsigned slot, std::uint64_t actor, int tick);

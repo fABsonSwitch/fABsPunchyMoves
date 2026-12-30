@@ -1,4 +1,5 @@
 #include "MovesCameraState.h"
+#include "MovesMotion.h"
 #include "MovesAim.h"
 #include "MovesDiagnostics.h"
 #include "ll/api/Versions.h"
@@ -52,6 +53,7 @@ struct Frame {
     std::uint64_t actor{};
     int dimension{},tick{};
     Output output{};
+    movement::SwimHeightFrame swimming;
     Angles offset{};
     bool orbit{};
     std::atomic<Angles> freeView{};
@@ -158,7 +160,9 @@ void record(Frame& f,::LocalPlayer const& player,float alpha,Axes const& target,
             V camera,::mce::Camera& viewport,glm::mat4 const& view) {
     V eye=eyeOf(player,alpha);
     auto pose=f.at(alpha);
-    aim::Ray fallback{eye+target.offset(pose.current)*pose.fraction,target.forward};
+    auto pivot=eye;
+    pivot.y+=float(f.swimming.cameraShift(eye.y,alpha));
+    aim::Ray fallback{pivot+target.offset(pose.current)*pose.fraction,target.forward};
     auto matrix=viewport.projectionMatrixStack->stack->empty()?std::optional<aim::Ray>{}:
                 aim::unproject(view,viewport.getProjectionMatrix());
     auto ray=aim::rendered(fallback,camera,matrix);
@@ -303,6 +307,7 @@ LL_STATIC_HOOK(MovesPivot,ll::memory::HookPriority::Normal,&VanillaOffsetSystem:
     auto a=angles(actor,alpha);
     auto pose=f->at(alpha);
     auto delta=pivotShift(Axes(a),Axes(f->target(a)),pose.current,pose.fraction);
+    delta.y+=float(f->swimming.cameraShift(eye.y,alpha));
     if (!std::isfinite(glm::dot(delta,delta))) return eye;
     f->hide=pose.hide(1.f,f->width);
     f->applied=true;
@@ -372,7 +377,8 @@ bool foreignEditor() noexcept {
 }
 
 void publish(unsigned slot,::LocalPlayer& player,Sample const& sample,
-             Settings const& settings,ModeSignal epic,bool activeWorld) {
+             Settings const& settings,ModeSignal epic,bool activeWorld,
+             movement::SwimHeightFrame const& swimming) {
     if (slot>=slots) return;
     std::lock_guard lock(control);
     auto old=frames[slot].exchange(nullptr);
@@ -424,6 +430,7 @@ void publish(unsigned slot,::LocalPlayer& player,Sample const& sample,
         f->rendered=old->rendered;
     }
     f->interval=dt;
+    f->swimming=swimming;
     f->orbit=s.orbit.has_value();
     if (s.orbit) {
         if (!old || !old->orbit) s.orbit=s.look;
@@ -449,6 +456,7 @@ void publish(unsigned slot,::LocalPlayer& player,Sample const& sample,
         if (hit.mType==HitResultType::Tile) return vec(hit.mPos);
         return {};
     };
+    eye.y+=float(swimming.cameraShift(eye.y,1.));
     s.advance(library,sample,settings,dt,eye,Axes(f->target(s.look)),f->fov,fence,
               vec(box.min),vec(box.max),trace);
     f->output=s.output;

@@ -584,6 +584,11 @@ int main() {
             for (int i=0;i<4;++i) h.tick(rules,swimmer,true);
             CHECK(!h.below && h.frame.after.amount==1.);
             auto initial=h.frame;
+            CHECK(std::abs(initial.cameraShift(3.4,1.)-.06)<1.e-6);
+            CHECK(std::abs(initial.cameraShift(4.62,1.)+1.16)<1.e-6);
+            CHECK(initial.cameraShift(1500.,.5)==0.);
+            CHECK(initial.cameraShift(3.4,1.1)==0.);
+            CHECK(initial.cameraShift(std::numeric_limits<double>::quiet_NaN(),.5)==0.);
             swimmer.line.level=3.53;
             h.tick(rules,swimmer,true);
             CHECK(h.below);
@@ -596,6 +601,7 @@ int main() {
             swimmer.underwater=true;
             for (int i=0;i<4;++i) h.tick(rules,swimmer,true);
             CHECK(h.below && std::abs(h.frame.offset(1.)+h.frame.reference-.2)<1.e-6);
+            CHECK(std::abs(h.frame.cameraShift(3.4,1.))<1.e-6);
             CHECK(std::abs(initial.offset(1.)+initial.reference-.26)<1.e-6);
             Pose body;
             initial.apply(body,1.);
@@ -605,6 +611,7 @@ int main() {
             CHECK(std::abs(body.value[0][1]-2.-initial.offset(1.)*16./.9375)<1.e-6);
             for (int i=0;i<4;++i) h.tick(rules,swimmer,false);
             CHECK(h.frame.offset(1.)==0.);
+            CHECK(h.frame.cameraShift(4.62,1.)==0.);
             swimmer.line.feet=18.;
             h.tick(rules,swimmer,false);
             CHECK(h.frame.offset(0.)==0.);
