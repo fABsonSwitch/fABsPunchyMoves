@@ -440,6 +440,25 @@ struct Gait {
     }
 };
 
+// Dry crawling keeps AvatarRenderer's outer X rotation and its offset.
+// Java subtracts the clip's initial root pitch before that transform,
+// while the Bedrock rig writes a single root from the standing neck.
+inline void crawlRoot(Pose& pose,Clip const& clip) {
+    auto i=slot(Bone::Root,Component::Position);
+    auto angle=pose.value[i+1];
+    for (auto const& track:clip.tracks) if (track.bone=="root" && track.channel=="rotation") {
+        angle[0]-=sample(track,0.)[0];
+        break;
+    }
+    auto outer=rotation::quat({90.,0.,0.});
+    auto p=pose.value[i];
+    // Rotate the Java 1.0 down, 0.3 forward player offset and the
+    // renderer's -1.501 block model origin, in model pixels.
+    pose.set(i,{p[0],p[2]+.3*16.-24.,(1.-1.501)*16.-p[1]});
+    pose.set(i+1,rotation::angles(rotation::multiply(outer,rotation::quat(angle))));
+}
+
+
 struct Ground {
     double crawlPhase{}, idleTime{}, crouchTime{}, useScale{1.};
     std::array<double,4> weights{1.,0.,0.,0.};
@@ -513,6 +532,7 @@ struct Ground {
                 bool reverse=d->value("reverse",false);
                 auto part=frame(clip,crawlPhase*length(*clip),reverse);
                 if (auto extra=r.lookup(d,"add")) add(part,frame(extra,crawlPhase*length(*extra),reverse));
+                crawlRoot(part,*clip);
                 sum+=weights[i];
                 base=mix(base,part,weights[i]/sum);
                 if (weights[i]>best) { best=weights[i];state.locomotion=name(clip); }

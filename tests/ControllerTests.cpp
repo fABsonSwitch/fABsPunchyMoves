@@ -19,6 +19,36 @@ int main() {
     std::string bytes((std::istreambuf_iterator<char>(std::cin)),{});
     auto bundle=parse(bytes);
     {
+        // Fluid & Foolish dry crawl, Java 26.4 outer renderer included.
+        // The authored 85-degree pitch is relative to its first key.
+        using namespace movement;
+        Rules rules(bundle);
+        constexpr Vector necks[]{
+            {0.,7.8,-8.016}, {0.,6.686,-7.902}, {.21375,7.686,-7.902}, {-.21375,7.686,-7.902}
+        };
+        for (int d=0;d<4;++d) {
+            Ground ground;
+            ControllerState state;
+            Sample input;
+            input.crawling=true;
+            input.forward=d==1?-.095:0.;
+            input.right=d==2?-.095:d==3?.095:0.;
+            auto p=ground.tick(rules,input,state,false,true,true,false,false,{});
+            for (auto const& rig:inputs) {
+                auto solved=r::solve(rig,fixtures::hierarchy,p,false);
+                CHECK(solved.write[r::Root]);
+                auto root=r::read(solved.target[r::Root]);
+                auto neck=r::chain(root,r::Transform{{0.,-24.,0.}}).pos;
+                CHECK(std::abs(-neck[0]-necks[d][0])<.001);
+                CHECK(std::abs(24.-neck[1]-necks[d][1])<.001);
+                CHECK(std::abs(neck[2]-necks[d][2])<.001);
+                CHECK(std::abs(24.-root.pos[1]-(d==0?7.8:d==1?6.17270:7.17270))<.001);
+                CHECK(std::abs(root.pos[2]-(d==0?15.984:16.09251))<.001);
+            }
+        }
+    }
+
+    {
         // A render can end at the very start of a tick. It still counts
         // for handoff, and a repeat callback cannot replace that receipt.
         using namespace movement;
