@@ -76,6 +76,27 @@ struct Carry {
     }
 };
 
+// One-shot overlays add a signed Euler delta on each axis. Restrict that
+// rule to the overlay itself. Crossfades still interpolate full poses.
+inline void addOneShot(Pose& base,Pose const& part,double weight) {
+    if (!(weight>1.e-4)) return;
+    weight=std::min(weight,1.);
+    for (size_t i=0;i<slots;++i) if (part.authored[i]) {
+        auto target=base.value[i];
+        for (size_t j=0;j<3;++j) {
+            double delta=part.value[i][j];
+            if (i%3==2) delta-=1.;
+            if (i%3==1) {
+                delta=std::fmod(delta,360.);
+                if (delta>=180.) delta-=360.;
+                if (delta< -180.) delta+=360.;
+            }
+            target[j]+=delta*weight;
+        }
+        base.set(i,target);
+    }
+}
+
 class Player {
     struct Stage {
         Action action;
@@ -165,7 +186,9 @@ public:
             auto end=length(*active.clip);
             if (active.greeting) {
                 // Greeting is a one-shot even for a clip whose file requests looping.
-                double live=std::clamp(end-before,0.,seconds);
+                // The active test precedes the 20 Hz update. A clip that
+                // ends between ticks keeps its full weight to the last sample.
+                double live=std::clamp(std::ceil((end-before)*20.-1.e-8)/20.,0.,seconds);
                 greetingBlend=std::max(0.,std::min(1.,greetingBlend+8.*live)-6.*(seconds-live));
                 if (time()>=end && greetingBlend<=0.) clear();
             } else if (active.finished(time())) {
@@ -179,14 +202,20 @@ public:
             break;
         }
         Pose output=base;
-        for (auto const& s:stages) {
-            Pose target=s.action.compose(base,s.age,motion);
-            output=mix(output,target,s.fade>0. ? smooth(s.age/s.fade) : 1.);
-        }
         if (owner==Priority::Emote) {
+            Pose delta;
+            for (auto const& s:stages) {
+                auto const& clip=*s.action.clip;
+                auto part=sample(clip,s.age,s.action.holdLast,s.action.reverse,true);
+                modelSpace(part,clip.id=="idle");
+                delta=mix(delta,part,s.fade>0. ? smooth(s.age/s.fade) : 1.);
+            }
             double weight=smoother(greetingBlend);
             if (current()->loop!=Loop::Repeat) weight*=smoother((length(*current())-time())*3.);
-            output=mix(base,output,weight);
+            addOneShot(output,delta,weight);
+        } else for (auto const& s:stages) {
+            Pose target=s.action.compose(base,s.age,motion);
+            output=mix(output,target,s.fade>0. ? smooth(s.age/s.fade) : 1.);
         }
         displayed=carry.apply(output,carryTime);
         hasDisplay=true;

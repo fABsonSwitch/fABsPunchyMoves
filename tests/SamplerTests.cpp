@@ -89,6 +89,27 @@ static void transforms() {
     assert(near(sample(periodic,.125,1.)[0],.625));
     assert(near(sample(periodic,.875,1.)[0],2.));
 }
+static void emoteOverlay() {
+    Clip c;
+    c.duration=.168; // Loop metadata still plays once and ends partway through tick 4.
+    c.loop=Loop::Repeat;
+    c.tracks={{"right_arm","rotation",{{0.,{300,180,-181},{300,180,-181},Curve::Linear}}}};
+    Action a;
+    a.clip=&c;
+    a.greeting=true;
+    a.additive=true;
+    Pose base;
+    base.set(axis,{4.,-2.,3.});
+    Player player;
+    assert(player.trigger(a,{}));
+    for (double weight:{.31744,.94208,1.,1.,.83692,.31744,.00856,0.}) {
+        auto values=player.update(base,.05).value[axis];
+        assert(near(values[0],4.-60.*weight));
+        assert(near(values[1],-2.-180.*weight));
+        assert(near(values[2],3.+179.*weight));
+    }
+    assert(!player.current());
+}
 static void transitions() {
     Clip c;
     c.duration=1.;
@@ -273,6 +294,7 @@ int main() {
     curves();
     transforms();
     ownership();
+    emoteOverlay();
     transitions();
     std::string bytes((std::istreambuf_iterator<char>(std::cin)), {});
     if (!bytes.empty()) supplied(parse(bytes));

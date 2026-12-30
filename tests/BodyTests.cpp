@@ -33,12 +33,14 @@ struct Name {
     std::string_view text;
     auto getString() const { return text; }
 };
+enum class BoneAnimationRelativeMode { Parent, Entity };
 struct BoneView {
     Name* mName;
     int mParentBoneIndex,mParentSkeletalHierarchyIndex;
     Raw *mDefaultTransform,*mTransform;
     struct Matrix { int const* _m; };
     Matrix* mMatrix{};
+    BoneAnimationRelativeMode mRotationRelativeMode{};
 };
 using Bones=std::vector<BoneView>;
 struct BoneMap : std::unordered_map<int,Bones> {
@@ -222,16 +224,22 @@ void exercise(fixtures::Input nodes) {
         auto queries=socketQueries;
         auto oldSocket=raw(rig::LeftItem),oldRight=raw(rig::RightItem);
         auto prior=face::submissions;
+        auto& headMode=joints[layout.index[rig::Head]].mRotationRelativeMode;
+        auto original=(mask&1u) ? BoneAnimationRelativeMode::Entity : BoneAnimationRelativeMode::Parent;
+        headMode=original;
         {
             Scope draw(&render,nullptr);
             draw.apply(*component,joints);
             assert(flags()==1 && receipt->applied.load());
+            assert(headMode==BoneAnimationRelativeMode::Parent);
             assert(std::abs(raw(rig::LeftArm)[3]-45.f)<1.e-4f);
             assert(socketQueries==queries+(nodes.size()!=75?1u:0u));
             assert((raw(rig::LeftItem)==oldSocket)==((mask&2u) && nodes.size()!=75));
             assert((raw(rig::RightItem)==oldRight)==((mask&1u) && nodes.size()!=75));
             // A controller changed a pose channel and a cloth pass hid an arm.
             raw(rig::LeftArm)[3]=7.f;
+            // The animation controller may reassert entity mode on a later pass.
+            headMode=original;
             raw(rig::LeftArm)[6]=0.f;
             {
                 Scope nested(nullptr,&player);
@@ -239,6 +247,7 @@ void exercise(fixtures::Input nodes) {
                 nested.submitFace();
                 assert(face::submissions==prior);
                 assert(nested.edits.empty() && draw.edits.size()==1);
+                assert(headMode==BoneAnimationRelativeMode::Parent);
             }
             combat=true;
             draw.submitFace();
@@ -253,6 +262,8 @@ void exercise(fixtures::Input nodes) {
             assert(!host::PunchyMoves_ViewV1(1,41,8) && !host::PunchyMoves_ViewV1(0,42,8));
             camera::enabled=false;
         }
+        assert(headMode==original);
+        headMode=BoneAnimationRelativeMode::Parent;
         assert(raw(rig::LeftArm)[3]==7.f && raw(rig::LeftArm)[4]==12.f && raw(rig::LeftArm)[6]==0.f);
         raw(rig::LeftArm)=nodes[layout.index[rig::LeftArm]].rest;
         unchanged();

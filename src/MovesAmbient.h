@@ -29,7 +29,8 @@ struct AmbientLayer {
             auto target=base;
             overlay(target,p,Mode::Override,all);
             base=mix(base,target,w);
-        } else add(base,p,w);
+        } else if (outro>0.) addOneShot(base,p,w);
+        else add(base,p,w);
     }
 };
 

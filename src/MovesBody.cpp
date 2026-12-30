@@ -97,6 +97,18 @@ struct Edit {
     std::size_t count;
     rig::Result pose;
     std::array<Raw,rig::Count> saved{};
+    // Vanilla look-at sets the head to entity-relative rotation. This
+    // rig solves a local head under the torso, including inverse body turn.
+    // Keep both in the same space just for this draw and its nested passes.
+    bool restoreEntityHead{};
+    void inheritHead(size_t index,Bones::value_type& bone) {
+        if (index!=rig::Head) return;
+        auto& mode=bone.mRotationRelativeMode;
+        if (mode==BoneAnimationRelativeMode::Entity) {
+            restoreEntityHead=true;
+            mode=BoneAnimationRelativeMode::Parent;
+        }
+    }
     void refresh(Bones& bones) {
         if (bones.size()!=count) return;
         for (size_t i=0;i<rig::Count;++i) if (pose.write[i]) {
@@ -108,6 +120,7 @@ struct Edit {
                     saved[i][j]=live[j];
                     if (j>=6 && std::abs(live[j])<1.e-5f) pose.target[i][j]=live[j];
                 }
+            inheritHead(i,b);
             put(*b.mTransform,pose.target[i]);
         }
     }
@@ -139,6 +152,9 @@ struct Edit {
             for (size_t j=0;j<live.size();++j)
                 if (live[j]==pose.target[i][j]) live[j]=saved[i][j];
             put(*b.mTransform,live);
+            if (i==rig::Head && restoreEntityHead &&
+                b.mRotationRelativeMode==BoneAnimationRelativeMode::Parent)
+                b.mRotationRelativeMode=BoneAnimationRelativeMode::Entity;
         }
     }
 };
@@ -264,6 +280,7 @@ struct Scope {
         for (size_t i=0;i<rig::Count;++i) if (result.write[i]) {
             auto index=size_t(result.layout.index[i]);
             edit.saved[i]=nodes[index].live;
+            edit.inheritHead(i,bones[index]);
             put(*bones[index].mTransform,result.target[i]);
         }
         applied->store(true);
