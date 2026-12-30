@@ -240,6 +240,7 @@ struct Swing {
     int tick{},slot{},item{};
     bool mine{};
     Sample::Strike start{};
+    std::chrono::steady_clock::time_point time{};
 };
 struct Track {
     Identity who;
@@ -249,6 +250,7 @@ struct Track {
     std::string held;
     Swing pending;
     ambient::Scan music;
+    bool mining{};
 };
 std::array<Track,4> tracks{};
 std::mutex lock;
@@ -271,7 +273,8 @@ void observe(LocalPlayer& player,ActorSwingSource source,HandSlot hand,bool acce
     if (player.getItemUseDuration()>0 || player.isBlocking() || player.isSpectator()) return;
     Swing swing{identity(player),int(player.mTickCount),player.getSelectedItemSlot(),
                 token(player.getCarriedItem()),source==ActorSwingSource::Mine,
-                {player.isOnGround(),std::max(0.,double(player.getFallDistance()))}};
+                {player.isOnGround(),std::max(0.,double(player.getFallDistance()))},
+                std::chrono::steady_clock::now()};
     std::lock_guard guard(lock);
     tracks[i].pending=swing;
 }
@@ -451,6 +454,9 @@ Sample capture(LocalPlayer& p,Bundle const& bundle,bool epic) {
     bool blocking=captureEquipment(p,s,bundle,epic);
     auto const& main=p.getCarriedItem();
     auto const& off=p.getOffhandSlot();
+    auto loaded=[](ItemStack const& stack) { return stack.mChargedItem && !stack.mChargedItem->isNull(); };
+    s.chargedCrossbow=(s.equipment.mainGroup=="CROSSBOW" && loaded(main)) ||
+                      (s.equipment.offGroup=="CROSSBOW" && loaded(off));
     bool blocked=s.shield && (p.getStatusFlag(ActorFlags::BlockedUsingShield) ||
                               p.getStatusFlag(ActorFlags::BlockedUsingDamagedShield));
     bool muted=s.spectator || p.getItemUseDuration()>0 || blocking;
@@ -480,11 +486,15 @@ Sample capture(LocalPlayer& p,Bundle const& bundle,bool epic) {
     s.mining=!muted && (breaking || (fresh && swing.mine));
     s.attack=fresh && !s.mining;
     if (s.attack) s.attackStart=swing.start;
+    // Java observes startAttack for both blocks and entities. Use a fresh
+    // accepted main-hand swing, ignoring repeats during continuous mining.
+    if (fresh && s.equipment.mainGroup=="SPEAR" && (!s.mining || !adjacent || !prev.mining))
+        s.spearStart=swing.time;
     if (prev.who!=who || s.tick!=prev.tick)
         events::inbox.take(s,index,who.level,slot,main.isNull()?std::string_view{}:main.getTypeName(),
             main.isNull()?-1:main.getAuxValue(),off.isNull()?std::string_view{}:off.getTypeName(),
             off.isNull()?-1:off.getAuxValue(),muted || s.attack || s.mining);
-    prev={who,s.tick,hurt,pos.x,pos.y,pos.z,blocked,s.fishing,s.item,{},music};
+    prev={who,s.tick,hurt,pos.x,pos.y,pos.z,blocked,s.fishing,s.item,{},music,s.mining};
     return s;
 }
 

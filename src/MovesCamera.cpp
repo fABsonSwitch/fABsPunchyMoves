@@ -219,7 +219,7 @@ bool correct(Frame& f,::LocalPlayer& player,float alpha,aim::Reach reach,::HitRe
 #ifdef PUNCHY_MOVES_TRACE
     static std::atomic<unsigned> traces{};
     if (traces++<6 || f.tick%80==0)
-        trace::write("Shoulder ray",f.tick,snap->tick,reach.block,reach.entity,
+        trace::write("Shoulder ray",f.tick,snap?snap->tick:-1,reach.block,reach.entity,
                      scan->from.x,scan->from.y,scan->from.z,int(solid.mType),
                      solid.mPos.x,solid.mPos.y,solid.mPos.z);
 #endif

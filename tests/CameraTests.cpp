@@ -216,6 +216,59 @@ static void proximity(d::Profiles const& p) {
 }
 
 
+static void rangedTiming() {
+    using namespace std::chrono_literals;
+    const auto start=d::State::Clock::time_point{}+10s;
+    d::Profiles p;
+    p.aiming={{0,0,2,85},4};
+    p.throwable={{1,1,1,76},4};
+    cam::Settings settings;
+    Sample s;
+    s.actor=10;
+    d::State state;
+    auto miss=[](V,V)->std::optional<V> { return {}; };
+    auto step=[&](auto elapsed) {
+        ++s.tick;
+        state.bind(s,123);
+        state.transition.active=state.transition.requested=true;
+        state.transition.amount=1;
+        state.perspective(s,settings,1,.05f);
+        float before=state.context.ranged.amount;
+        state.advance(p,s,settings,.05f,V(0),d::Axes({0,0}),70,false,V(-1),V(1),V(0),4.5f,
+                      miss,miss,start+elapsed);
+        return state.context.ranged.amount>before;
+    };
+    s.group="TRIDENT";s.attack=true;
+    CHECK(!step(0ms));
+    s.group="SPEAR";s.spearStart=start;
+    CHECK(step(50ms));
+    s.attack=false;s.spearStart.reset();s.group="SWORD";
+    CHECK(step(100ms));
+    settings.spearAndTridentCameraFix=false;
+    CHECK(!step(200ms));
+    settings.spearAndTridentCameraFix=true;
+    CHECK(step(4s-1ns));
+    CHECK(!step(4s));
+    s.group="TRIDENT";s.usingItem=true;
+    CHECK(step(4100ms));
+    s.usingItem=false;
+    CHECK(!step(4150ms));
+    s.group="SPEAR";s.spearStart=start+5s;
+    CHECK(step(5s));
+    s.spearStart=start+8s;
+    CHECK(step(8s));
+    s.spearStart.reset();
+    CHECK(step(9s));
+    ++s.actor;
+    CHECK(!step(9100ms));
+    s.group="THROWABLE";s.chargedCrossbow=true;
+    CHECK(step(10s) && state.context.ranged.last.lens.fov==85);
+    s.chargedCrossbow=false;s.group="SHIELD";s.left=true;s.equipment.mainGroup="THROWABLE";
+    CHECK(step(11s) && state.context.ranged.last.lens.fov==76);
+    s.group="THROWABLE";s.equipment.mainGroup="SWORD";
+    CHECK(!step(12s));
+}
+
 static void contexts(d::Profiles const& p) {
     proximity(p);
     cam::Settings settings;
@@ -293,6 +346,7 @@ static void contexts(d::Profiles const& p) {
 }
 
 int main(int argc,char** argv) {
+    rangedTiming();
     transitions();
     geometry();
     Bundle b;

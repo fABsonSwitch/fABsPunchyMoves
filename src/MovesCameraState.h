@@ -108,7 +108,8 @@ struct Context {
         if (!neutral) l=proximity.apply(l);
         return ranged.apply(map.apply(passenger.apply(elytra.apply(ladder.apply(l)))));
     }
-    void update(Profiles const& p,Settings const& s,Sample const& sample,float dt,bool standingOnFence,float sight) {
+    void update(Profiles const& p,Settings const& s,Sample const& sample,float dt,bool standingOnFence,float sight,
+                bool spearAttack=false) {
         if (!s.fenceCamera || !p.fence.speed) onFence=false;
         else if (standingOnFence || sample.grounded) onFence=standingOnFence;
         fence.advance(p.fence,onFence,dt);
@@ -123,12 +124,12 @@ struct Context {
         reading=s.mapCamera && sample.group=="MAP" &&
             (sample.usingItem || sample.pitch>=(reading?p.mapExit:p.mapEnter));
         map.advance(p.map,reading,dt);
-        bool thrown=sample.group=="THROWABLE";
-        bool bow=s.bowAndCrossbowCameraFix && (thrown || (sample.group=="BOW" && sample.usingItem) ||
-                 (sample.group=="CROSSBOW" && sample.charged));
-        bool spear=s.spearAndTridentCameraFix && (sample.group=="SPEAR" || sample.group=="TRIDENT") &&
-                   (sample.usingItem || sample.attack || sample.phase=="attack");
-        ranged.advance(thrown && p.throwable.speed?p.throwable:p.aiming,bow || spear,dt);
+        bool bow=s.bowAndCrossbowCameraFix && ((sample.group=="BOW" && sample.usingItem) ||
+                 (sample.group=="CROSSBOW" && sample.charged) || sample.chargedCrossbow);
+        bool thrown=s.bowAndCrossbowCameraFix && (sample.left?sample.equipment.mainGroup:sample.group)=="THROWABLE";
+        bool charging=sample.usingItem && (sample.group=="SPEAR" || sample.group=="TRIDENT");
+        bool spear=s.spearAndTridentCameraFix && (charging || spearAttack);
+        ranged.advance(thrown && !bow && p.throwable.speed?p.throwable:p.aiming,bow || thrown || spear,dt);
     }
 };
 
@@ -262,6 +263,8 @@ struct State {
     Output output{};
     Angles look{};
     std::optional<Angles> orbit, release;
+    using Clock=std::chrono::steady_clock;
+    std::optional<Clock::time_point> spearUntil;
 
     void stopOrbit(bool align) {
         if (align && orbit) release=orbit;
@@ -294,6 +297,9 @@ struct State {
     int perspective(Sample const& sample,Settings const& settings,int view,float dt) {
         ready=true;
         tick=sample.tick;
+        // The primary attack window follows the local player across item
+        // swaps and camera transitions. It also runs while the game pauses.
+        if (sample.spearStart) spearUntil=*sample.spearStart+std::chrono::seconds(4);
         bool scope=sample.usingItem && (sample.group=="SPYGLASS" || sample.item=="minecraft:spyglass");
         auto config=base(settings);
         lastView=transition.update(view,lastView>=0 && view!=lastView,settings.enabled,
@@ -306,7 +312,8 @@ struct State {
     template<class Trace,class Outline>
     void advance(Profiles const& p,Sample const& sample,Settings const& settings,float dt,
                  V eye,Axes const& axes,float fov,bool fence,V low,V high,
-                 V physicalEye,float reach,Trace&& trace,Outline&& outline) {
+                 V physicalEye,float reach,Trace&& trace,Outline&& outline,
+                 Clock::time_point now=Clock::now()) {
         Lens goal=transition.lens(fov);
         bool moving=transition.moving();
         if (!moving) {
@@ -319,7 +326,7 @@ struct State {
                 auto d=axes.offset(neutral)*clearance(eye,axes,neutral,trace);
                 sight=proximitySight(eye+d,axes.forward,physicalEye,reach,low,high,outline);
             }
-            context.update(p,settings,sample,dt,fence,sight);
+            context.update(p,settings,sample,dt,fence,sight,spearUntil && now<*spearUntil);
             goal=context.compose(config);
         }
         auto current=(!initialized || moving)?goal:mix(output.current,goal,response(12,dt));

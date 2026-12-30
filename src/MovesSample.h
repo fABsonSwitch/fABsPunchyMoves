@@ -1,6 +1,7 @@
 #pragma once
 #include "MovesPlayer.h"
 #include "MovesDive.h"
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -68,6 +69,10 @@ struct Sample {
     // A hit can be accepted on the last airborne tick and sampled after landing.
     struct Strike { bool grounded{}; double fall{}; };
     std::optional<Strike> attackStart;
+    // Only the local shoulder camera consumes these. The body still uses
+    // the active hand's charge and attack state.
+    std::optional<std::chrono::steady_clock::time_point> spearStart;
+    bool chargedCrossbow{};
     // Optional host signals. Pitch is in degrees, positive down.
     double projectedFall{}, pitch{}, useSpeed{.2}, directionMagnitude{};
     std::string riding;
