@@ -201,14 +201,15 @@ bool configure(Api const& api) {
     if (!api.beginScreen || !api.addCategory || !api.addBool || !api.addEnum || !api.setOnSave ||
         !api.beginScreen(id,"fABs Punchy! Moves")) return false;
     registered=true;
-    if (!api.addCategory(id,"general","Animations") ||
-        !api.addBool(id,"enabled","Enable Punchy! Moves","Play third-person animations outside Epic Fight combat.",
-            [](void*)->int{return read()->enabled;},
-            [](void*,int v){change([=](Config& c){c.enabled=v!=0;});},nullptr) ||
-        !api.addCategory(id,"shortcuts","Controls")) return false;
+    // ModMenuBE opens the first category when the tutorial links to controls.
+    if (!api.addCategory(id,"shortcuts","Controls")) return false;
     for (std::size_t i=0;i<Count;++i) if (!api.addEnum(id,names[i],labels[i],
         "Choose Unbound to clear or a used key to swap. Full Keyboard Gameplay reserves Numpad 1-9 for looking around.",
         options.choices.c_str(),getKey,setKey,&options.indexes[i])) return false;
+    if (!api.addCategory(id,"general","Animations") ||
+        !api.addBool(id,"enabled","Enable Punchy! Moves","Play third-person animations outside Epic Fight combat.",
+            [](void*)->int{return read()->enabled;},
+            [](void*,int v){change([=](Config& c){c.enabled=v!=0;});},nullptr)) return false;
     return cameraOptions(api) && api.setOnSave(id,save,nullptr)!=0;
 }
 } // namespace

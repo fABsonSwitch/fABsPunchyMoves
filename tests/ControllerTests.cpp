@@ -19,6 +19,81 @@ int main() {
     std::string bytes((std::istreambuf_iterator<char>(std::cin)),{});
     auto bundle=parse(bytes);
     {
+        using namespace movement;
+        CHECK(matchPhase(.3f,[](float){return .88;})==.3f);
+        CHECK(matchPhase(.4f,[](float){return std::numeric_limits<double>::infinity();})==.4f);
+        CHECK(std::abs(matchPhase(.95f,[](float t){return (t-.02)*(t-.02);})-.02)<.01);
+        Lean lean;
+        Sample x;
+        x.forward=.28;
+        x.bodyYaw=178.f;x.yaw=178.;
+        lean.tick(x,true,false,false,false,false);
+        x.bodyYaw=-176.f;x.yaw=-176.;
+        lean.tick(x,true,false,false,false,false);
+        CHECK(std::abs(lean.frame.after.turn+3.99f)<.00001f);
+        auto angle=lean.frame.after.turn;
+        lean.tick(x,false,true,true,false,false);
+        CHECK(lean.frame.visible && lean.frame.at(.5f).turn==angle);
+        x.bodyYaw=0.f;x.yaw=0.;
+        lean.tick(x,false,false,true,false,false);
+        CHECK(lean.frame.at(.25f).turn==angle);
+        lean.tick(x,false,false,true,true,true);
+        CHECK(!lean.frame.visible && std::abs(lean.frame.after.fall+2.25f)<.00001f);
+        auto impact=lean.impulse;
+        lean.tick(x,false,false,true,true,true);
+        CHECK(std::abs(lean.impulse-impact*.78f)<.00001f);
+        x.dive.inWater=true;
+        lean.tick(x,false,false,true,true,true);
+        CHECK(lean.impulse==0.f && !lean.applied);
+        for (double speed:{-.42,.12,.16}) {
+            Lean slow;
+            x.forward=speed;x.dive.inWater=false;
+            slow.tick(x,false,false,true,true,true);
+            CHECK(slow.frame.after.fall==0.f);
+        }
+        x={};
+        x.right=.22;
+        lean={};
+        lean.tick(x,true,false,false,false,false);
+        lean.tick(x,true,false,false,false,false);
+        CHECK(lean.frame.after.turn<0.f);
+        x.right=-.22;
+        lean.tick(x,true,false,false,false,false);
+        CHECK(lean.frame.after.roll<0.f);
+        x.crouch=true;
+        lean.tick(x,true,false,false,false,false);
+        CHECK(!lean.frame.visible && lean.frame.after.roll==0.f);
+        LeanFrame frame;
+        frame.visible=true;
+        frame.after={13.f,-4.f,3.f,-1.f};
+        auto foot=[](Pose const& p) {
+            auto v=rotation::transform(rotation::quat(p.value[1]),{0.,24.*p.value[2][1],0.});
+            v[0]+=p.value[0][0];v[1]-=p.value[0][1];v[2]+=p.value[0][2];
+            return v;
+        };
+        for (float phase:{0.f,.25f,.5f,1.f}) {
+            Pose p;
+            p.set(0,{.15,.37,-.11});
+            p.set(1,{10.,-33.,4.});
+            p.set(2,{1.,.9,1.});
+            auto origin=foot(p);
+            frame.apply(p,phase);
+            for (size_t i=0;i<3;++i) CHECK(std::abs(foot(p)[i]-origin[i])<1.e-9);
+        }
+        // Reference running-right snapshot at .15 s. Its incoming arm
+        // velocity changes the best contact compared to a pose-only search.
+        auto hop=resolve(bundle,"hoprunning_right");
+        auto last=movement::frame(hop,.15);
+        Gait gait;
+        gait.layer(resolve(bundle,"normal_forward"),1.2);
+        gait.layer(resolve(bundle,"nf_add"),1.);
+        gait.layer(resolve(bundle,"sprint_add"),1.);
+        Contact contact{hop,.10000001,.15,&last};
+        CHECK(std::abs(gait.match(.15244794,.07916667,contact)-.99815106)<1.e-6);
+        CHECK(gait.match(.45,.00001,contact)==.45);
+        CHECK(gait.match(.45,.079,{})==.45);
+    }
+    {
         // Swapping an import must not re-use an old emote at the same
         // actor/tick. A render callback may finish on the previous frame.
         Controller live;
@@ -103,7 +178,10 @@ int main() {
             CHECK(driver.airClock.blend==1.);
             player.vertical=-.39;
             for (int i=0;i<9;++i) tick();
+            CHECK(state.sprint>.99 && state.walk>.99);
+            auto plain=unit(state.phase+.05*1.5833334);
             player.grounded=true;player.vertical=0.;tick();
+            CHECK(std::abs(state.phase-plain)>.0001);
             CHECK(state.transition=="squash" && driver.additiveLanding);
             CHECK(std::abs(state.landing-landingAmplitude(.39,5.))<1.e-6);
             CHECK(std::abs(driver.airClock.weight(*driver.land,driver.landTime,true)-.31743997)<.000001);

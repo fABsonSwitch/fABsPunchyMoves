@@ -254,6 +254,7 @@ Sample capture(LocalPlayer& p,Bundle const& bundle) {
     auto pos=p.getPosition();
     auto rotation=p.getRotation();
     s.yaw=rotation.y;
+    s.bodyYaw=p.getInterpolatedBodyRot(1.f);
     s.pitch=std::clamp(double(rotation.x),-90.,90.);
     s.fallDistance=std::max(0.,double(p.getFallDistance()));
     s.grounded=p.isOnGround();

@@ -44,6 +44,7 @@ template<class T> struct Control {
     void set(T value)const{write(data,value);}
 };
 std::set<std::string> categories;
+std::vector<std::string> order;
 std::map<std::string,Control<int>> toggles;
 std::map<std::string,Control<std::int64_t>> keys;
 std::map<std::string,Control<double>> axes;
@@ -52,13 +53,17 @@ void* saveData{};
 Api callbacks() {
     Api api{};
     api.beginScreen=[](Text name,Text)->int { return std::string_view(name)=="fABsPunchyMoves"; };
-    api.addCategory=[](Text,Text code,Text)->int { return categories.emplace(code).second; };
+    api.addCategory=[](Text,Text code,Text)->int {
+        order.emplace_back(code);
+        return categories.emplace(code).second;
+    };
     api.addBool=[](Text,Text code,Text,Text hint,Api::Get<int> get,Api::Set<int> set,void* arg)->int {
         assert(hint && *hint);
         return toggles.emplace(code,Control<int>{get,set,arg}).second;
     };
     api.addEnum=[](Text,Text code,Text,Text,Text choices,Api::Get<int64_t> get,
                    Api::Set<int64_t> set,void* arg)->int {
+        assert(order.size()==1 && order.front()=="shortcuts");
         std::size_t n{};
         for (auto p=choices;*p;p+=std::char_traits<char>::length(p)+1) ++n;
         assert(n==options.codes.size());
@@ -87,6 +92,7 @@ void testMenu() {
            custom.keys[Hello]==0x2d && custom.camera.horizontal==.56f && !custom.camera.enabled);
     current.store(std::make_shared<Config>(decode(document)));
     assert(configure(callbacks()) && persist && registered);
+    assert((order==std::vector<std::string>{"shortcuts","general","camera","cameraFeatures"}));
     assert(!old.tutorialSeenV1 && !read()->tutorialSeenV1 && !controls(nullptr,true));
     auto provider=callbacks();
     provider.openMenu=[](Text mod,int config)->int {

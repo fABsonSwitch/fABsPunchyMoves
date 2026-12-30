@@ -39,6 +39,7 @@ struct Poses {
     mutable std::atomic_bool applied{};
     Pose previous,current;
     GreetingWindow greeting;
+    movement::LeanFrame lean;
     climb::State wall;
     turn::Steps step;
 };
@@ -69,6 +70,7 @@ body::Receipt lookup(body::Frame const& f,Pose& result) noexcept {
 #endif
     if (!p || p->actor!=f.actor || p->tick!=f.tick || p->dimension!=f.dimension) return {};
     result=p->greeting.at(p->previous,p->current,f.alpha);
+    p->lean.apply(result,f.alpha);
     // An old draw must never claim ownership of a newer actor or tick.
     if (!result.authored.any()) return {};
     if (f.turn) *f.turn=p->wall.offset(f.alpha)+p->step.offset(f.alpha);
@@ -250,6 +252,7 @@ void advance(LocalPlayer& player) {
         next->previous=c.pose(pack,s,0.f);
         next->current=c.pose(pack,s,1.f);
         next->greeting=c.greetingWindow();
+        next->lean=c.leanFrame();
         if (s.riding.empty()) {
             auto old=frames[slot].load();
             bool resume=old && old->actor==s.actor && old->dimension==s.dimension && old->tick<=s.tick;

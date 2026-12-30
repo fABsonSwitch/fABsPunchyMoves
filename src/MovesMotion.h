@@ -71,6 +71,221 @@ struct Rules {
     }
 };
 
+// Interpolate the three angles before applying them. Interpolating the
+// compensated positions instead moves the feet in an arc between ticks.
+struct LeanFrame {
+    struct Angles { float turn{},pitch{},roll{},fall{}; } before,after;
+    bool visible{};
+    Angles at(float alpha) const {
+        auto f=[&](float a,float b) { return a+(b-a)*std::clamp(alpha,0.f,1.f); };
+        return {visible?f(before.turn,after.turn):0.f,f(before.pitch,after.pitch),
+                f(before.roll,after.roll),f(before.fall,after.fall)};
+    }
+    void apply(Pose& p,float alpha) const {
+        if (p.authored.none()) return;
+        auto a=at(alpha);
+        float roll=std::clamp(a.turn+a.roll,-14.f,14.f),pitch=a.pitch+a.fall;
+        if (std::abs(roll)<.001f && std::abs(pitch)<.001f) return;
+        auto i=slot(Bone::Root,Component::Position);
+        auto old=rotation::quat(p.value[i+1]);
+        auto next=rotation::multiply(rotation::quat({pitch,0.,roll}),old);
+        Vector foot{0.,24.*p.value[i+2][1],0.};
+        auto start=rotation::transform(old,foot),end=rotation::transform(next,foot);
+        auto pos=p.value[i];
+        for (size_t j=0;j<3;++j) pos[j]+=(start[j]-end[j])*(j==1?-1.:1.);
+        p.set(i,pos);
+        p.set(i+1,rotation::angles(next));
+    }
+};
+
+struct Lean {
+    LeanFrame frame;
+    float yaw{},travelX{},travelZ{},impulse{};
+    bool initialized{},holding{},tracking{},applied{};
+    int slow{};
+    static float ease(float old,float goal,float ratio) {
+        float v=old+(goal-old)*ratio;
+        return std::abs(v)<.001f?0.f:v;
+    }
+    // Controller advances exactly once per simulation tick, resetting on
+    // actor changes, seeks or bundle swaps. Nothing here runs per draw.
+    void advance(float view,float body,double x,double z,float forward,float left,
+                 bool ground,bool jump,bool air,bool onset,bool freeFall) {
+        if (!std::isfinite(view) || !std::isfinite(body)) { *this={};return; }
+        frame.before=frame.after;
+        auto& v=frame.after;
+        auto speed=std::hypot(x,z);
+        float radians=body*(std::numbers::pi_v<float>/180.f);
+        // Arm once at the start of a long drop or when creative flight
+        // ends. A normal jump, water entry or a backward drop adds no pitch.
+        if (!freeFall) { impulse=0.f;applied=false; }
+        else if (onset && !applied) {
+            float along=float(z*std::cos(double(radians))-x*std::sin(double(radians)));
+            impulse=-10.f*std::clamp((along-.16f)/.24f,0.f,1.f);
+            applied=impulse<0.f;
+        }
+        v.fall+=(impulse-v.fall)*.45f;
+        impulse*=.78f;
+        if (!initialized) { yaw=view;initialized=true;return; }
+        float delta=std::remainder(view-yaw,360.f);
+        yaw=view;
+        holding=air && (holding || (jump && frame.visible));
+        frame.visible=ground || holding;
+        if (!holding) {
+            auto turn=std::abs(delta)<=60.f?-delta*1.4f*forward:0.f;
+            auto scale=std::clamp((float(speed)-.01f)/.205f,0.f,1.25f);
+            float goal=ground?std::clamp((turn+left*6.f)*scale,-14.f,14.f):0.f;
+            v.turn=ease(v.turn,goal,goal==0.f?.3f:.38f);
+        }
+        if (!ground) {
+            tracking=false;
+            slow=0;
+            frame.before.pitch=frame.before.roll=v.pitch=v.roll=0.f;
+            return;
+        }
+        float pitch{},roll{};
+        if (speed>=.04f) {
+            auto dx=float(x/speed),dz=float(z/speed);
+            if (tracking) {
+                float ax=dx-travelX,az=dz-travelZ;
+                // Java's direction filter rounds yaw to a 65536-entry circle.
+                constexpr double step=std::numbers::pi/32768.;
+                double angle=std::round(double(radians)/step)*step;
+                float sn=float(std::sin(angle)),cs=float(std::cos(angle));
+                auto scale=std::clamp(float(speed)/.215f,0.f,1.f);
+                roll=std::clamp(-(ax*cs+az*sn)*5.f*scale,-3.f,3.f);
+                pitch=std::clamp(-(-ax*sn+az*cs)*5.f*scale,-3.f,3.f);
+            } else { travelX=dx;travelZ=dz;tracking=true; }
+            travelX+=(dx-travelX)*.45f;
+            travelZ+=(dz-travelZ)*.45f;
+            slow=0;
+        } else if (slow<4 && ++slow>3) tracking=false;
+        v.pitch=ease(v.pitch,pitch,.4f);
+        v.roll=ease(v.roll,roll,.4f);
+    }
+
+    void tick(Sample const& s,bool grounded,bool jump,bool airborne,bool falling,bool onset) {
+        auto a=s.yaw*(std::numbers::pi/180.);
+        auto x=-s.forward*std::sin(a)-s.right*std::cos(a);
+        auto z=s.forward*std::cos(a)-s.right*std::sin(a);
+        bool input=s.hasAxes && (std::abs(s.inputForward)>=.01 || std::abs(s.inputRight)>=.01);
+        double f=s.inputForward,l=-s.inputRight;
+        if (!input) {
+            double body=s.bodyYaw*(std::numbers::pi/180.);
+            f=z*std::cos(body)-x*std::sin(body);
+            l=x*std::cos(body)+z*std::sin(body);
+        }
+        bool moving=input || std::hypot(x,z)>.0125;
+        bool longitudinal=input?std::abs(f)>=.01:std::abs(f)>=std::abs(l);
+        bool eligible=!s.crouch && !s.wading && !s.fence && !falling;
+        advance(float(s.yaw),s.bodyYaw,x,z,
+                moving && longitudinal?(f<0.?-1.f:1.f):0.f,
+                moving && !longitudinal?(l<0.?-1.f:1.f):0.f,
+                eligible && grounded,jump,eligible && airborne,onset,
+                airborne && !s.underwater && !s.dive.inWater && !s.dive.inLava);
+    }
+};
+
+inline float wrapDegrees(float degrees) {
+    auto r=std::fmod(degrees,360.f);
+    return r>=180.f?r-360.f:r< -180.f?r+360.f:r;
+}
+
+template<class Score>
+float matchPhase(float phase,Score&& score) {
+    float best=phase;
+    double error=score(phase);
+    if (!std::isfinite(error)) return phase;
+    auto test=[&](float t) {
+        auto candidate=t-std::floor(t);
+        auto cost=score(candidate);
+        if (std::isfinite(cost) && cost<error-.0001) {
+            best=candidate;
+            error=cost;
+        }
+    };
+    for (int i=1;i<64;++i) test(phase+float(i)/64.f);
+    auto coarse=best;
+    for (int i=-8;i<=8;++i) test(coarse+float(i)/512.f);
+    return best;
+}
+
+struct Contact {
+    Clip const* jump{};
+    double before{},now{};
+    Pose const* previous{};
+};
+
+// Resolve each direction once per tick. A running landing checks 81 phases
+// without rebuilding the pack mappings or touching the actor.
+struct Gait {
+    struct Layer { Clip const* clip{}; double strength{}; bool reverse{}; };
+    std::array<Layer,9> parts{};
+    size_t count{};
+    Pose rest;
+    static void accumulate(Pose& p,Pose const& src,double weight) {
+        if (!(weight>0.)) return;
+        p.authored|=src.authored;
+        for (size_t i=0;i<slots;++i) if (src.authored[i]) {
+            for (size_t j=0;j<3;++j) {
+                auto delta=src.value[i][j];
+                if (i%3==2) delta-=1.;
+                if (i%3==1) delta=wrapDegrees(float(delta));
+                p.value[i][j]+=weight*delta;
+            }
+        }
+    }
+    void layer(Clip const* clip,double weight,bool reverse=false) {
+        if (clip && weight>.0001) parts[count++]={clip,weight,reverse};
+    }
+    Pose at(double phase) const {
+        auto p=rest;
+        for (size_t i=0;i<count;++i) {
+            auto const& part=parts[i];
+            accumulate(p,frame(part.clip,phase*length(*part.clip),part.reverse),part.strength);
+        }
+        return p;
+    }
+    double match(double phase,double step,Contact const& contact) const {
+        if (!contact.jump || !contact.previous || !count || step<.0001) return phase;
+        constexpr Bone limbs[]{Bone::RightArm,Bone::LeftArm,Bone::RightLeg,Bone::LeftLeg};
+        auto once=[&](double t) {
+            auto p=sample(*contact.jump,t,false,false,true);
+            modelSpace(p,false);
+            return p;
+        };
+        auto now=once(contact.now),then=once(contact.before);
+        float change[2]{};
+        bool velocity=false;
+        for (size_t i=0;i<2;++i) {
+            auto k=slot(limbs[i],Component::Rotation);
+            change[i]=wrapDegrees(float(now.value[k][0])-float(then.value[k][0]));
+            velocity|=std::abs(change[i])>.25f;
+        }
+        float interval=std::min(.15f,float(step));
+        return matchPhase(float(phase),[&](float candidate) {
+            auto pose=at(candidate);
+            auto next=velocity?at(unit(candidate+interval)):Pose{};
+            double error{};
+            for (size_t i=0;i<4;++i) {
+                auto k=slot(limbs[i],Component::Rotation);
+                if (!contact.previous->authored[k]) continue;
+                float cost{};
+                for (size_t j=0;j<3;++j) {
+                    auto difference=wrapDegrees(float(pose.value[k][j])-float(contact.previous->value[k][j]));
+                    cost+=difference*difference;
+                }
+                error+=cost*(i<2?1.f:.15f);
+                if (i<2 && std::abs(change[i])>.25f) {
+                    auto advance=wrapDegrees(float(next.value[k][0])-float(pose.value[k][0]));
+                    if (change[i]*advance<0.f) error+=400.f+advance*advance;
+                }
+            }
+            return error;
+        });
+    }
+};
+
 struct Ground {
     double crawlPhase{}, idleTime{}, crouchTime{}, useScale{1.};
     std::array<double,4> weights{1.,0.,0.,0.};
@@ -78,7 +293,8 @@ struct Ground {
     double runTime{};
     bool running{},nextRunRight{true},wasCrawling{};
 
-    Pose tick(Rules const& r,Sample const& s,ControllerState& state,bool grounded,bool crawl,bool first,bool startAllowed) {
+    Pose tick(Rules const& r,Sample const& s,ControllerState& state,bool grounded,bool crawl,bool first,
+              bool startAllowed,bool airborne,Contact match) {
         double speed=std::hypot(s.forward,s.right);
         bool crouching=grounded && s.crouch;
         double forward=s.forward,right=s.right;
@@ -92,7 +308,8 @@ struct Ground {
         bool longitudinal=commanded?std::abs(forward)>=.01:std::abs(forward)>=std::abs(right);
         size_t direction=longitudinal?(forward<0.?1u:0u):(right<0.?2u:3u);
         double magnitude=commanded?s.directionMagnitude:speed;
-        bool sprinting=grounded && !crouching && s.sprint && direction==0 && (speed>.0125 || magnitude>.05);
+        bool strideActive=grounded || airborne;
+        bool sprinting=strideActive && !crouching && !s.wading && s.sprint && direction==0 && (speed>.0125 || magnitude>.05);
         double minimum=std::max(0.,r.number("walking","minimum_displacement",.0005));
         double maximum=std::max(minimum,r.number("walking","maximum_displacement",.35));
         double distance=speed<minimum || speed>8. ? 0. : std::min(maximum,speed);
@@ -104,7 +321,8 @@ struct Ground {
         double cap=std::max(0.,r.number("walking",crouching?"crouch_max_cycles_per_second":
                          sprinting?"sprint_max_cycles_per_second":"max_cycles_per_second",
                          crouching?.75:sprinting?1.5833334:1.25));
-        if (grounded && distance>0.) state.phase=unit(state.phase+std::min(distance/stride,dt*cap));
+        double step=strideActive?std::min(distance/stride,dt*cap):0.;
+        state.phase=unit(state.phase+step);
         if (crawl && !wasCrawling) {
             crawlPhase=0.;
             state.crouch=crouchTime=0.;
@@ -116,9 +334,9 @@ struct Ground {
         double reference=r.number("walking","amplitude_reference_speed",0.)*use;
         double maxAmp=std::max(0.,r.number("walking","max_amplitude",1.2));
         state.amplitude=approach(state.amplitude,reference>0.?std::clamp(distance/reference,0.,maxAmp):1.,9.);
-        state.walk=approach(state.walk,grounded&&moving?detail::fraction(speed/(.11*use)):0.,9.);
-        state.sprint=approach(state.sprint,sprinting?1.:0.,8.);
-        if ((crawl && magnitude>.05) || (grounded && moving)) {
+        state.walk=approach(state.walk,strideActive&&moving?detail::fraction(speed/(.11*use)):0.,9.);
+        state.sprint=approach(state.sprint,sprinting?1.:0.,9.);
+        if ((crawl && magnitude>.05) || (strideActive && moving)) {
             for (size_t i=0;i<4;++i) {
                 double goal=i==direction?1.:0.;
                 weights[i]=first?goal:approach(weights[i],goal,8.);
@@ -130,34 +348,47 @@ struct Ground {
         state.locomotion=name(idle);
         state.motion=!grounded ? Motion::Jumping : sprinting ? Motion::Sprinting :
                      moving ? Motion::Walking : Motion::Standing;
-        double accumulated=0., best=-1.;
-        Pose gait;
-        double phase=crawl?crawlPhase:state.phase;
         constexpr char const* keys[]={"forward","backward","left","right"};
-        if (crawl || state.walk>.0001) for (size_t i=0;i<4;++i) {
-            double w=crawl ? weights[i] : std::lerp(weights[i],i==0?1.:0.,state.sprint);
-            if (w<.0001) continue;
-            auto d=r.direction(crawl,keys[i]);
-            auto clip=r.lookup(d,"clip");
-            if (!clip) continue;
-            bool reverse=d->value("reverse",false);
-            Pose part=frame(clip,phase*length(*clip),reverse);
-            if (auto extra=r.lookup(d,"add")) add(part,frame(extra,phase*length(*extra),reverse));
-            accumulated+=w;
-            gait=mix(gait,part,w/accumulated);
-            if (w>best && (crawl || moving)) { best=w; state.locomotion=name(clip); }
-        }
-        if (crawl && accumulated>0.) base=gait;
-        else if (accumulated>0.) {
-            // gaitAmplitude may exceed one. Linear movement offsets can reach
-            // 120 percent while scale retains its neutral value of one.
-            for (size_t i=0;i<slots;++i) if (gait.authored[i])
-                for (size_t j=0;j<3;++j) {
-                    auto neutralValue=i%3==2?1.:0.;
-                    gait.value[i][j]=std::lerp(neutralValue,gait.value[i][j],state.amplitude);
-                }
-            if (state.sprint>.0001) add(gait,frame(r.clip("walking","sprint_overlay"),0.),state.sprint);
-            base=mix(base,gait,state.walk);
+        double best=-1.;
+        if (crawl) {
+            double sum{};
+            for (size_t i=0;i<4;++i) if (weights[i]>.0001) {
+                auto d=r.direction(true,keys[i]);
+                auto clip=r.lookup(d,"clip");
+                if (!clip) continue;
+                bool reverse=d->value("reverse",false);
+                auto part=frame(clip,crawlPhase*length(*clip),reverse);
+                if (auto extra=r.lookup(d,"add")) add(part,frame(extra,crawlPhase*length(*extra),reverse));
+                sum+=weights[i];
+                base=mix(base,part,weights[i]/sum);
+                if (weights[i]>best) { best=weights[i];state.locomotion=name(clip); }
+            }
+        } else if (state.walk>.0001) {
+            Gait gait;
+            Gait::accumulate(gait.rest,base,1.-state.walk);
+            double sum=weights[0]+weights[1]+weights[2]+weights[3];
+            auto overlay=r.clip("walking","sprint_overlay");
+            if (sum>.0001) for (size_t i=0;i<4;++i) {
+                double w=weights[i]/sum;
+                if (overlay) w=std::lerp(w,i==0?1.:0.,state.sprint);
+                w*=state.walk;
+                if (w<.0001) continue;
+                auto d=r.direction(false,keys[i]);
+                auto clip=r.lookup(d,"clip");
+                if (!clip) continue;
+                bool reverse=d->value("reverse",false);
+                // Only normalized stride offsets use gait amplitude. Additive
+                // waist and arm channels must retain the artist's amplitude.
+                gait.layer(clip,w*state.amplitude*useScale,reverse);
+                gait.layer(r.lookup(d,"add"),w*useScale,reverse);
+                if (w>best && moving) {best=w;state.locomotion=name(clip);}
+            }
+            if (best>=0.) {
+                gait.layer(overlay,state.sprint*state.walk*useScale);
+                if (sprinting && state.sprint>=.5 && match.jump)
+                    state.phase=gait.match(state.phase,step,match);
+                base=gait.at(state.phase);
+            }
         }
         if (!grounded || crouching) run=nullptr;
         else if (sprinting!=running && !first) {
@@ -432,7 +663,7 @@ struct MotionDriver {
     Clip const* contact{};
     Clip const* cachedJump{};
     Clip const* cachedContact{};
-    double cachedTime{},landingMotion{};
+    double cachedTime{},landingMotion{},beforeJump{};
     AirClock airClock;
     bool additiveLanding{};
     Glide glide;
@@ -477,8 +708,12 @@ struct MotionDriver {
         }
         time+=dt;
         state.transition={};
+        bool dryJump=entry.variant==dive::Variant::None && !s.swimming && !s.underwater;
+        Contact match;
+        if (mode==Mode::Ground && old==Mode::Air && dryJump && !first && !s.usingItem && !s.mining && !s.attack)
+            match={jump,beforeJump,jumpTime,&displayed};
         auto p=ground.tick(r,s,state,mode==Mode::Ground,mode==Mode::Crawl,first,
-                           old==Mode::Ground && !jump && !land);
+                           old==Mode::Ground && !jump && !land,mode==Mode::Air && dryJump && !state.fall,match);
         double horizontal=std::hypot(s.forward,s.right);
         double speed=std::hypot(horizontal,s.vertical);
         bool inMotion=horizontal>.0125 || s.directionMagnitude>.05;
@@ -579,6 +814,7 @@ struct MotionDriver {
                     if (effect) state.transition=name(r.clip("falling","effect"));
                 }
             } else if (jump) {
+                beforeJump=jumpTime;
                 airClock.advance(jumpTime,*jump,inMotion,false);
                 p=mix(p,frame(jump,jumpTime),airClock.weight(*jump,jumpTime,false));
                 state.locomotion=name(jump);

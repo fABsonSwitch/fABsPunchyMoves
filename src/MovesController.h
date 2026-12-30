@@ -299,11 +299,19 @@ class Controller {
     Sample last;
     Pose previous,current;
     GreetingWindow greeting;
+    movement::Lean lean;
     bool traversing{};
 
     void tick(Bundle const& b,Sample const& s) {
         bool first=!source;
+        using Mode=movement::MotionDriver::Mode;
+        auto old=driver.mode;
+        bool wasFalling=status.fall>0.;
         auto base=driver.tick(movement::Rules(b),s,status,first);
+        bool air=driver.mode==Mode::Air && driver.entry.variant==dive::Variant::None;
+        bool takeoff=!first && old==Mode::Ground && air && s.vertical>.04;
+        bool onset=!first && (old==Mode::Fly || (status.fall>0. && !wasFalling));
+        lean.tick(s,driver.mode==Mode::Ground,takeoff,air,status.fall>0.,onset);
         previous=current;
         bool exclusive=driver.mode==movement::MotionDriver::Mode::Crawl || driver.entry.variant!=dive::Variant::None;
         bool changed=exclusive!=traversing;
@@ -334,6 +342,7 @@ public:
         if (!greeting.sourceOwner || greeting.sourceOwner.get()!=source || !greeting.active()) return {};
         return greeting;
     }
+    movement::LeanFrame leanFrame() const noexcept { return lean.frame; }
     bool emotePlaying() const noexcept { return items.greetings.emotePlaying(); }
     ControllerState const& state() const noexcept { return status; }
     // An input event belongs to a simulation step. A repeated render or

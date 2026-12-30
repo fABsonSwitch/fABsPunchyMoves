@@ -149,6 +149,7 @@ public:
     bool isSpectator()const{return spectator;}
     Vec3 getPosition()const{return pos;}
     Vec3 getRotation()const{return angle;}
+    float getInterpolatedBodyRot(float t)const{return angle.y*t;}
     float getFallDistance()const{return fall;}
     bool isOnGround()const{return ground;}
     bool isSprinting()const{return sprint;}
@@ -196,7 +197,7 @@ int main(){
     assert(move.hasAxes && std::abs(move.inputForward-.8)<1.e-5 && std::abs(move.inputRight+.6)<1.e-5);
     assert(std::abs(move.right-.25)<1.e-5&&std::abs(move.forward-.15)<1.e-5&&std::abs(move.vertical-.4)<1.e-5&&move.directionMagnitude>.999);
     p.angle.y=90;p.pos.x-=.3f;p.pos.z+=.2f;
-    move=next();assert(!move.flightSprint && std::abs(move.forward-.3)<1.e-5&&std::abs(move.right+.2)<1.e-5);
+    move=next();assert(move.bodyYaw==90.f && !move.flightSprint && std::abs(move.forward-.3)<1.e-5&&std::abs(move.right+.2)<1.e-5);
     p.pos.x+=16;assert(next().forward==0);
     p.ground=false;p.fly=true;p.sprint=true;p.swim=p.climb=p.crawl=p.immersed=true;p.glide=true;p.fall=4.5f;p.angle.x=37;
     move=next();assert(!move.grounded&&move.gliding&&!move.flying&&move.sprint&&move.swimming&&!move.crawling&&!move.climbing&&move.underwater&&move.fallDistance==4.5&&move.pitch==37.);

@@ -29,6 +29,7 @@ struct Sample {
     float freezing{},temperature{1.f};
     bool nausea{},jukebox{};
     double yaw{};
+    float bodyYaw{};
     bool mainRocket{};
     // Control axes and displacement differ while coasting or pushing into a wall.
     double inputForward{},inputRight{},vehicleSpeed{-1.};
