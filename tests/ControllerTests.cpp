@@ -429,6 +429,51 @@ int main() {
         CHECK(state.locomotion=="sit");
         raw.riding="minecraft:chest_minecart";
         CHECK(std::abs(draw().get(Bone::Root,Component::Rotation)[2])>.01);
+        CHECK(d.cart.before==0.f && d.cart.weight==.2f);
+        for (int i=0;i<4;++i) seat=draw();
+        auto seated=seat;
+        d.cart.apply(seated,1.f);
+        CHECK(d.cart.weight==1.f && std::abs(seated.get(Bone::Root,Component::Position)[2]-
+              seat.get(Bone::Root,Component::Position)[2]-3.)<1.e-6);
+        for (bool right:{true,false}) {
+            auto tuck=seated.get(right?Bone::RightLeg:Bone::LeftLeg,Component::Rotation);
+            CHECK(std::abs(rotation::dot(rotation::quat(tuck),rotation::quat({-120.,right?12.:-12.,0.})))>.9999999);
+        }
+        auto front=movement::CartGrip::rim(0,true);
+        CHECK(std::abs(front[0]+9.6)<1.e-6 && front[2]==-6.);
+        auto angle=movement::CartGrip::rim(90,false);
+        CHECK(std::abs(angle[0]-7.4666667)<1.e-6);
+        auto action=seat;
+        auto arm=slot(Bone::RightArm,Component::Rotation);
+        action.set(arm,{13.,4.,6.});
+        d.cart.protect(seat,action);
+        d.cart.apply(action,1.f);
+        CHECK(action.value[arm][0]==13. && action.value[arm][1]==4. && action.value[arm][2]==6.);
+        CHECK(action.value[slot(Bone::LeftArm,Component::Rotation)]==
+              seated.value[slot(Bone::LeftArm,Component::Rotation)]);
+        raw.riding="minecraft:oak_boat";
+        for (int i=0;i<7;++i) draw();
+        CHECK(d.cart.weight==0.f && d.cart.before==0.f);
+        Controller rider;
+        Sample riding;
+        riding.riding="minecraft:minecart";
+        riding.bodyYaw=7.f;
+        for (int t=0;t<80;++t) {
+            riding.tick=t;
+            riding.vehicleYaw=float(5*t);
+            auto unmodified=rider.pose(bundle,riding,1.f);
+            auto grip=rider.cartFrame();
+            CHECK(grip.hands==3u);
+            auto drawing=unmodified;
+            grip.apply(drawing,1.f);
+            if (t>=5)
+                CHECK(std::abs(drawing.get(Bone::Root,Component::Position)[2]-
+                      unmodified.get(Bone::Root,Component::Position)[2]-3.)<1.e-6);
+            for (auto const& input:inputs) CHECK(r::solve(input,23,drawing,false).write.any());
+        }
+        riding.riding.clear(); ++riding.tick;
+        rider.pose(bundle,riding,1.f);
+        CHECK(rider.cartFrame().weight==0.f && rider.cartFrame().before==0.f);
         raw.riding="minecraft:horse";raw.sprint=true;raw.forward=.2;raw.grounded=false;
         CHECK(draw().authored.none() && state.locomotion.empty());
         raw.riding="pack:airboat";

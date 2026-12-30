@@ -313,12 +313,14 @@ class Controller {
         std::optional<Pose> rendered;
         if (lastDraw>=0.f && lastDraw<=1.f && old==Mode::Air && s.grounded && s.sprint && !first)
             rendered=greeting.at(previous,current,lastDraw);
+        auto previousCart=driver.cart;
         auto base=driver.tick(movement::Rules(b),s,status,first,rendered?&*rendered:nullptr);
         bool air=driver.mode==Mode::Air && driver.entry.variant==dive::Variant::None;
         bool takeoff=!first && old==Mode::Ground && air && s.vertical>.04;
         bool onset=!first && (old==Mode::Fly || (status.fall>0. && !wasFalling));
         lean.tick(s,driver.mode==Mode::Ground,takeoff,air,status.fall>0.,onset);
         previous=current;
+        if (driver.mode!=old) previousCart.apply(previous,1.f);
         bool exclusive=driver.mode==movement::MotionDriver::Mode::Crawl || driver.entry.variant!=dive::Variant::None;
         bool changed=exclusive!=traversing;
         if (changed) {
@@ -328,6 +330,7 @@ class Controller {
             traversing=exclusive;
         }
         current=exclusive?items.traversal(b,s,last,status,base):items.tick(b,s,last,status,base,first || changed);
+        driver.cart.protect(base,current);
         greeting.start=greeting.finish;
         greeting.finish=items.greetings.greetingClock(current);
         if (first) greeting.start=greeting.finish;
@@ -350,6 +353,7 @@ public:
     }
     movement::LeanFrame leanFrame() const noexcept { return lean.frame; }
     movement::RideFrame rideFrame() const noexcept { return driver.passenger.frame; }
+    movement::CartGrip cartFrame() const noexcept { return driver.cart; }
     bool emotePlaying() const noexcept { return items.greetings.emotePlaying(); }
     ControllerState const& state() const noexcept { return status; }
     // An input event belongs to a simulation step. A repeated render or

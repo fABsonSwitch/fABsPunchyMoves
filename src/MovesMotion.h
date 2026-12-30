@@ -1,5 +1,6 @@
 #pragma once
 #include "MovesSample.h"
+#include <limits>
 
 namespace punchy_moves {
 
@@ -258,6 +259,87 @@ struct Passenger {
         auto& a=frame.after;
         a.pitch+=factor*(std::clamp(pitch,-degrees,degrees)*vertical-a.pitch);
         a.bank+=factor*(std::clamp(target,-bank,bank)-a.bank);
+    }
+};
+
+
+// Minecart grip belongs to the seated pose. The rim is a rotated
+// rectangle. A hand follows the first intersection on its own side.
+struct CartGrip {
+    float previousYaw{},yaw{},before{},weight{};
+    unsigned hands{3u},previousHands{3u};
+    void tick(Sample const& s,bool seated) {
+        if (!seated || !std::isfinite(s.vehicleYaw) || !std::isfinite(s.bodyYaw)) { *this={};return; }
+        bool cart=s.riding.ends_with("minecart");
+        float next=cart?wrapDegrees(s.vehicleYaw-s.bodyYaw):yaw;
+        previousYaw=weight>0.f?yaw:next;
+        yaw=next;
+        before=weight;
+        weight=std::clamp(weight+(cart?.2f:-.2f),0.f,1.f);
+        previousHands=before>0.f?hands:3u;
+        hands=3u;
+    }
+    void protect(Pose const& base,Pose const& overlaid) {
+        if (before==0.f && weight==0.f) return;
+        for (bool right:{true,false}) {
+            auto i=slot(right?Bone::RightArm:Bone::LeftArm,Component::Rotation);
+            auto a=rotation::quat(base.value[i]),b=rotation::quat(overlaid.value[i]);
+            if (std::abs(rotation::dot(a,b))<.99999999) hands&=~(right?1u:2u);
+        }
+    }
+    static Vector rim(float degrees,bool right) {
+        double theta=double(degrees)*std::numbers::pi/180.;
+        float c=float(std::cos(theta)),s=float(std::sin(theta));
+        constexpr float a=9.6f,b=7.4666667f,z=-6.f;
+        struct Point { float x,z; };
+        Point corners[]={{c*a+s*b,-s*a+c*b},{c*a-s*b,-s*a-c*b},
+                         {-c*a-s*b,s*a-c*b},{-c*a+s*b,s*a+c*b}};
+        float side=right?-1.f:1.f;
+        float distance=std::numeric_limits<float>::infinity();
+        for (int i=0;i<4;++i) {
+            auto p=corners[i],q=corners[(i+1)%4];
+            if (std::abs(q.z-p.z)<1.e-6f) continue;
+            float t=(z-p.z)/(q.z-p.z);
+            float d=side*(p.x+t*(q.x-p.x));
+            if (t>=0.f && t<=1.f && d>0.f) distance=std::min(distance,d);
+        }
+        return {side*(std::isfinite(distance)?distance:b),16.f*(1.501f-1.1f/.9375f),z};
+    }
+    static Vector aim(Vector shoulder,Vector target) {
+        for (unsigned i=0;i<3;++i) target[i]-=shoulder[i];
+        double n=std::hypot(target[0],target[1],target[2]);
+        if (n<.0001) return {};
+        if (target[1]+n<1.e-10) return {180.,0.,0.};
+        return rotation::angles(rotation::normalize({n+target[1],target[2],0.,-target[0]}));
+    }
+    void apply(Pose& p,float alpha) const {
+        if ((before==0.f && weight==0.f) || p.authored.none()) return;
+        float partial=std::clamp(alpha,0.f,1.f);
+        float w=before+(weight-before)*partial;
+        double amount=smoother(w);
+        auto i=slot(Bone::Root,Component::Position);
+        auto seat=p.value[i];
+        seat[2]+=3.*amount;
+        p.set(i,seat);
+        float step=wrapDegrees(yaw-previousYaw);
+        // The rim repeats every half-turn. Avoid flipping through 180
+        // degrees when the cart reverses or rounds a track corner.
+        if (step>90.f) step-=180.f;
+        if (step< -90.f) step+=180.f;
+        float angle=previousYaw+step*partial;
+        for (bool right:{true,false}) {
+            auto leg=slot(right?Bone::RightLeg:Bone::LeftLeg,Component::Rotation);
+            if (w>.0001f)
+                p.set(leg,rotation::mix(p.value[leg],{-120.,right?12.:-12.,0.},amount));
+            unsigned bit=right?1u:2u;
+            double available=std::lerp(double((previousHands&bit)!=0),double((hands&bit)!=0),smoother(partial));
+            if (amount<=.0001 || available<=0.) continue;
+            auto arm=slot(right?Bone::RightArm:Bone::LeftArm,Component::Position);
+            auto pos=p.value[arm];
+            Vector origin{(right?-5.:5.)+pos[0]+seat[0],2.-pos[1]-seat[1],pos[2]+seat[2]};
+            auto grip=aim(origin,rim(angle,right));
+            p.set(arm+1,rotation::mix(p.value[arm+1],grip,amount*available));
+        }
     }
 };
 
@@ -742,6 +824,7 @@ struct MotionDriver {
     Swim swim;
     double passengerMoving{};
     Passenger passenger;
+    CartGrip cart;
     double time{}, jumpTime{}, landTime{}, climbTime{}, deepest{}, fastest{};
     bool foot{};
     Carry carry;
@@ -769,6 +852,8 @@ struct MotionDriver {
         // Entry completion allows an actual swim. A wading player or a
         // passenger must never stay in the stroke loop just from contact.
         if (entry.looping) mode=Mode::Swim;
+        if (mode!=old) cart.apply(displayed,1.f);
+        cart.tick(s,mode==Mode::Sit);
         if (mode!=Mode::Ride) passenger={};
         else if (passenger.frame.actor!=s.vehicleActor) passengerMoving=0.;
         if (mode!=old) {

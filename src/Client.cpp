@@ -46,6 +46,7 @@ struct Poses {
     GreetingWindow greeting;
     movement::LeanFrame lean;
     movement::RideFrame ride;
+    movement::CartGrip cart;
     climb::State wall;
     turn::Steps step;
 };
@@ -79,6 +80,7 @@ body::Receipt lookup(body::Frame const& f,Pose& result) noexcept {
     result=p->greeting.at(p->previous,p->current,f.alpha);
     p->lean.apply(result,f.alpha);
     p->ride.apply(result,f.alpha);
+    p->cart.apply(result,f.alpha);
     // An old draw must never claim ownership of a newer actor or tick.
     if (!result.authored.any()) return {};
     if (f.turn) *f.turn=p->wall.offset(f.alpha)+p->step.offset(f.alpha);
@@ -263,6 +265,7 @@ void advance(LocalPlayer& player) {
         next->greeting=c.greetingWindow();
         next->lean=c.leanFrame();
         next->ride=c.rideFrame();
+        next->cart=c.cartFrame();
         if (s.riding.empty()) {
             bool resume=old && old->actor==s.actor && old->dimension==s.dimension && old->tick<=s.tick;
             int elapsed=resume?int(std::min<std::int64_t>(5,std::int64_t(s.tick)-old->tick)):1;
