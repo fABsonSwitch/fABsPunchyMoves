@@ -32,7 +32,8 @@ using Animation = SharedTypes::Legacy::UseAnimation;
 
 // Check the player's occupied cells, then the shorter airborne grace probe.
 // Read only loaded columns and require a single supported layer of water.
-void waterSurface(::LocalPlayer& player,Sample& s,double grace) {
+template<class Avatar>
+void waterSurface(Avatar& player,Sample& s,double grace) {
     auto& line=s.line;
     line.feet=player.getAABB().min.y;
     line.eye=double(player.getEyePos().y)-line.feet;
@@ -94,7 +95,8 @@ void waterSurface(::LocalPlayer& player,Sample& s,double grace) {
     s.nearShallow=below>-1.e9 && eye>below+.02;
 }
 
-void captureEntry(::LocalPlayer& player,Sample& s) {
+template<class Avatar>
+void captureEntry(Avatar& player,Sample& s) {
     if (s.spectator || s.flying || s.gliding || !s.riding.empty()) return;
     auto& in=s.dive;
     in.inWater=player.isInWater();
@@ -262,18 +264,10 @@ LL_TYPE_INSTANCE_HOOK(MovesSwing, ll::memory::HookPriority::Normal, LocalPlayer,
     observe(*this,source,hand,accepted);
     return accepted;
 }
-} // namespace
-
-Sample capture(LocalPlayer& p,Bundle const& bundle) {
-    Sample s;
-    unsigned index=unsigned(p.getClientSubId());
-    if (index>=tracks.size() || !p.hasRuntimeID() || !p.mLevel || !p.isAlive()) return s;
-    auto who=identity(p);
-    s.actor=who.actor;
-    s.dimension=who.dimension;
+template<class Avatar>
+void capturePosture(Avatar& p,Sample& s) {
     s.tick=int(p.mTickCount);
     s.spectator=p.isSpectator();
-    auto pos=p.getPosition();
     auto rotation=p.getRotation();
     s.yaw=rotation.y;
     s.bodyYaw=p.getInterpolatedBodyRot(1.f);
@@ -304,33 +298,10 @@ Sample capture(LocalPlayer& p,Bundle const& bundle) {
             }
         }
     }
-    captureEntry(p,s);
-    ambient::Scan music;
-    {
-        std::lock_guard guard(lock);
-        if (tracks[index].who==who) music=tracks[index].music;
-    }
-    ambient::observe(p,s,bundle,music);
-    auto const& defaults=bundle.compat.at("defaults").at("animations");
-    auto swim=detail::find(defaults,"swimming");
-    waterSurface(p,s,swim?std::clamp(detail::setting(*swim,"surface_grace_distance",1.35),.25,4.):1.35);
-    auto& ctx=p.getEntityContext();
-    if (auto input=ctx.tryGetComponent<MoveInputComponent>()) {
-        auto const& axes=*input->mMove;
-        if (std::isfinite(double(axes.x)) && std::isfinite(double(axes.y))) {
-            s.hasAxes=true;
-            s.inputForward=std::clamp(double(axes.y),-1.,1.);
-            s.inputRight=std::clamp(-double(axes.x),-1.,1.);
-            s.directionMagnitude=std::min(1.,std::hypot(s.inputRight,s.inputForward));
-        }
-        using F=::MoveInputState::Flag;
-        auto down=[&](F f) { return input->mRawInputState->mFlagValues->test(unsigned(f)); };
-        s.dive.jump=down(F::JumpDown) || down(F::JumpInputCurrentlyDown);
-        s.dive.sneak=down(F::SneakDown) || down(F::SneakInputCurrentlyDown);
-        s.flightSprint=down(F::SprintDown);
-    }
-    auto damage=ctx.tryGetComponent<MobHurtTimeComponent>();
-    int hurt=damage ? int(damage->mValue) : 0;
+}
+
+template<class Avatar>
+bool captureEquipment(Avatar& p,Sample& s,Bundle const& bundle) {
     auto const& main=p.getCarriedItem();
     s.mainRocket=!main.isNull() && events::group(main.getTypeName())=="FIREWORK";
     auto const& off=p.getOffhandSlot();
@@ -372,12 +343,99 @@ Sample capture(LocalPlayer& p,Bundle const& bundle) {
         if (s.group=="FISHING_ROD" && held.mItem)
             s.fishing=held.mItem->getAnimationFrameFor(&p,false,&held,true)==1;
     }
+    return blocking;
+}
+
+template<class Avatar>
+void measureSurface(Avatar& p,Sample& s,Bundle const& bundle) {
+    auto const& defaults=bundle.compat.at("defaults").at("animations");
+    auto swim=detail::find(defaults,"swimming");
+    waterSurface(p,s,swim?std::clamp(detail::setting(*swim,"surface_grace_distance",1.35),.25,4.):1.35);
+}
+} // namespace
+
+Sample captureReplicated(::Player& p,Bundle const& bundle,ReplicatedMotion& prev) {
+    Sample s;
+    if (!p.hasRuntimeID() || !p.mLevel || !p.isAlive() || p.isLocalPlayer()) return s;
+    s.actor=std::uint64_t(p.getRuntimeID().rawID);
+    s.dimension=int(p.getDimensionId());
+    capturePosture(p,s);
+    captureEntry(p,s);
+    measureSurface(p,s,bundle);
+    bool blocking=captureEquipment(p,s,bundle);
+    auto damage=p.getEntityContext().tryGetComponent<MobHurtTimeComponent>();
+    int hurt=damage ? int(damage->mValue) : 0;
+    bool blocked=s.shield && (p.getStatusFlag(ActorFlags::BlockedUsingShield) ||
+                              p.getStatusFlag(ActorFlags::BlockedUsingDamagedShield));
+    int swing=int(p.mSwingTime);
+    auto const& bounds=p.getAABB();
+    auto center=bounds.center();
+    double x=center.x,y=bounds.min.y,z=center.z;
+    if (prev.ready && std::int64_t(s.tick)-prev.tick==1) {
+        auto yaw=s.yaw*(std::numbers::pi/180.);
+        auto dx=x-prev.x,dy=y-prev.y,dz=z-prev.z;
+        if (std::hypot(dx,dz)<=8. && std::abs(dy)<=8. && std::isfinite(yaw)) {
+            s.forward=std::cos(yaw)*dz-std::sin(yaw)*dx;
+            s.right=-std::cos(yaw)*dx-std::sin(yaw)*dz;
+            s.vertical=dy;
+        }
+        s.hurt=hurt>prev.hurt || (blocked && !prev.blocked);
+        s.hurtBackward=std::cos(double(p.mHurtDir)*(std::numbers::pi/180.))>=0.;
+        if (prev.held==s.item && s.group=="FISHING_ROD" && prev.fishing!=s.fishing)
+            s.phase=s.fishing?"cast":"reel";
+        // Only the replicated swing edge is observable. Never substitute
+        // the viewer's mouse, mining target or locally selected emote.
+        s.attack=!s.spectator && !blocking && !s.usingItem && swing>0 &&
+                 (prev.swing<=0 || swing<prev.swing);
+    }
+    prev={x,y,z,s.tick,hurt,swing,true,blocked,s.fishing,s.item};
+    return s;
+}
+
+
+Sample capture(LocalPlayer& p,Bundle const& bundle) {
+    Sample s;
+    unsigned index=unsigned(p.getClientSubId());
+    if (index>=tracks.size() || !p.hasRuntimeID() || !p.mLevel || !p.isAlive()) return s;
+    auto who=identity(p);
+    s.actor=who.actor;
+    s.dimension=who.dimension;
+    capturePosture(p,s);
+    auto pos=p.getPosition();
+    captureEntry(p,s);
+    ambient::Scan music;
+    {
+        std::lock_guard guard(lock);
+        if (tracks[index].who==who) music=tracks[index].music;
+    }
+    ambient::observe(p,s,bundle,music);
+    measureSurface(p,s,bundle);
+    auto& ctx=p.getEntityContext();
+    if (auto input=ctx.tryGetComponent<MoveInputComponent>()) {
+        auto const& axes=*input->mMove;
+        if (std::isfinite(double(axes.x)) && std::isfinite(double(axes.y))) {
+            s.hasAxes=true;
+            s.inputForward=std::clamp(double(axes.y),-1.,1.);
+            s.inputRight=std::clamp(-double(axes.x),-1.,1.);
+            s.directionMagnitude=std::min(1.,std::hypot(s.inputRight,s.inputForward));
+        }
+        using F=::MoveInputState::Flag;
+        auto down=[&](F f) { return input->mRawInputState->mFlagValues->test(unsigned(f)); };
+        s.dive.jump=down(F::JumpDown) || down(F::JumpInputCurrentlyDown);
+        s.dive.sneak=down(F::SneakDown) || down(F::SneakInputCurrentlyDown);
+        s.flightSprint=down(F::SprintDown);
+    }
+    auto damage=ctx.tryGetComponent<MobHurtTimeComponent>();
+    int hurt=damage ? int(damage->mValue) : 0;
+    bool blocking=captureEquipment(p,s,bundle);
+    auto const& main=p.getCarriedItem();
+    auto const& off=p.getOffhandSlot();
     bool blocked=s.shield && (p.getStatusFlag(ActorFlags::BlockedUsingShield) ||
                               p.getStatusFlag(ActorFlags::BlockedUsingDamagedShield));
     bool muted=s.spectator || p.getItemUseDuration()>0 || blocking;
     bool breaking=p.mDestroyingBlock;
     int slot=p.getSelectedItemSlot(),id=token(main);
-    double yaw=double(rotation.y)*(std::numbers::pi/180.);
+    double yaw=s.yaw*(std::numbers::pi/180.);
     double hurtAngle=double(p.mHurtDir)*(std::numbers::pi/180.);
     std::lock_guard guard(lock);
     auto& prev=tracks[index];

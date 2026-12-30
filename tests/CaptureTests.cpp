@@ -172,6 +172,12 @@ public:
     auto& getEntityContext(){return context;}
     bool getStatusFlag(ActorFlags)const{return shieldHit;}
 };
+class Player : public LocalPlayer {
+public:
+    bool local{};
+    int mSwingTime{};
+    bool isLocalPlayer() const { return local; }
+};
 #define LL_TYPE_INSTANCE_HOOK(Name,Priority,Class,Ptr,Result,...) \
     struct Name : Class {bool simAccepted=true; static int hook(){return 0;} static bool unhook(){return true;} \
     bool origin(ActorSwingSource,HandSlot){return simAccepted;} Result run(__VA_ARGS__);}; \
@@ -190,6 +196,31 @@ int main(){
     std::getline(std::cin,line);
     auto pack=parse(line);
     assert(hookCapture());
+    {
+        ::Player other;
+        ReplicatedMotion memory;
+        other.mTickCount=1;
+        other.primary={"minecraft:iron_sword",nullptr,2};
+        auto first=captureReplicated(other,pack,memory);
+        assert(first.actor && !first.attack && !first.hasAxes);
+        other.mTickCount=2;
+        other.floorY-=.3f;
+        other.mSwingTime=1;
+        auto hit=captureReplicated(other,pack,memory);
+        assert(hit.attack && std::abs(hit.vertical+.3)<1.e-6);
+        other.mTickCount=3;
+        other.mSwingTime=2;
+        other.swim=other.immersed=true;
+        auto stroke=captureReplicated(other,pack,memory);
+        assert(stroke.swimming && stroke.underwater && !stroke.attack && !stroke.hasAxes);
+        other.mTickCount=1;
+        other.mSwingTime=1;
+        auto seek=captureReplicated(other,pack,memory);
+        assert(!seek.attack && seek.vertical==0.);
+        other.local=true;
+        assert(!captureReplicated(other,pack,memory).actor);
+    }
+
     MovesSwing p;
     Item plain{},food{Anim::Eat,true},drink{Anim::Drink};
     unsigned steps=0;

@@ -1,4 +1,12 @@
 #include "MovesController.h"
+#include "MovesCamera.h"
+#include "MovesClimb.h"
+#include "MovesTurn.h"
+#include <mutex>
+#include <unordered_map>
+namespace punchy_moves::host {
+#include "poses.inl"
+}
 #include "RigFixtures.h"
 #include <iostream>
 #ifdef _WIN32
@@ -18,6 +26,49 @@ int main() {
     auto inputs=fixtures::skeletons();
     std::string bytes((std::istreambuf_iterator<char>(std::cin)),{});
     auto bundle=parse(bytes);
+    {
+        // Separate movement, observation and lifetime for each player.
+        auto source=std::make_shared<Bundle const>(bundle);
+        host::SeenPlayers world;
+        int samples{};
+        auto draw=[&](int tick,bool second,std::uintptr_t identity=666,int dimension=2) {
+            world.advance(source,[&](auto collect) {
+                for (std::uint64_t actor:{11u,22u}) {
+                    if (actor==22 && !second) continue;
+                    collect(actor,identity+actor,dimension,tick,[&](ReplicatedMotion& history) {
+                        ++samples;
+                        Sample s;
+                        s.tick=tick;s.actor=actor;s.dimension=dimension;
+                        s.forward=actor==11?.19:-.12;
+                        if (actor==22) s.crawling=true;
+                        s.sprint=actor==11;
+                        history.tick=tick;
+                        return s;
+                    });
+                }
+            });
+        };
+        for (int tick=1;tick<=22;++tick) draw(tick,true);
+        auto p=world.find({0,11,22,2,1.f,677});
+        auto q=world.find({0,22,22,2,1.f,688});
+        CHECK(p && q && p!=q && p->current.authored.any() && q->current.authored.any());
+        auto first=world.actors.at(11).control.state().locomotion;
+        auto second=world.actors.at(22).control.state().locomotion;
+        CHECK(first!=second && second=="crawling_backward");
+        draw(22,true);
+        CHECK(samples==44 && p==world.find({0,11,23,2,.5f,677}));
+        CHECK(!world.find({0,11,24,2,1.f,677}) && !world.find({0,11,22,2,1.f,688}));
+        draw(23,false);
+        CHECK(world.actors.size()==1 && !world.find({0,22,23,2,.5f,688}));
+        draw(23,false,123);
+        CHECK(!world.find({0,11,23,2,.5f,677}) && world.find({0,11,23,2,.5f,134}));
+        draw(5,false,123,7);
+        CHECK(world.actors.at(11).motion.tick==5 && world.actors.at(11).dimension==7);
+        world.advance(source,[](auto){});
+        CHECK(world.actors.empty() && !world.visible.load());
+    }
+
+
     {
         // Fluid & Foolish dry crawl, Java 26.4 outer renderer included.
         // The authored 85-degree pitch is relative to its first key.

@@ -10,6 +10,7 @@ struct Frame {
     std::uint64_t actor{};
     std::int32_t tick{}, dimension{};
     float alpha{};
+    std::uintptr_t remote{}; // Actor identity only. Never dereferenced by the lookup.
     float* turn{}; // Optional render-only body yaw delta supplied by the lookup.
 };
 // The timestamp and draw acceptance travel together. An alpha of zero

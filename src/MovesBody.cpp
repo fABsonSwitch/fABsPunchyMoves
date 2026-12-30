@@ -37,6 +37,7 @@
 namespace punchy_moves::body {
 namespace {
 using Bones=std::vector<::BoneOrientation>;
+using WorldPlayer=::Player;
 using Raw=rig::Raw;
 static_assert(sizeof(::BoneOrientationTransform)==sizeof(Raw));
 static_assert(int(::BoneTransformType::Position)==0 && int(::BoneTransformType::Rotation)==1 &&
@@ -63,7 +64,7 @@ bool foreignMode(std::uint64_t actor) {
 }
 // Keep only the stock item sockets Punchy expects to replace. An older
 // paired client used both sockets whenever its DLL was present.
-std::uint32_t socketMask(LocalPlayer& player) {
+std::uint32_t socketMask(::Player& player) {
     HMODULE mod{};
     if (!GetModuleHandleExW(0,L"fABsPunchy.dll",&mod)) return 0;
     struct Release { HMODULE m; ~Release(){ FreeLibrary(m); } } release{mod};
@@ -221,18 +222,22 @@ struct Scope {
         auto* player=params.mActor;
         auto* render=ctx?ctx:params.mBaseActorRenderContext;
         if (!player || !render || (direct && player!=direct) || player->mAnimationComponent.get()!=&component ||
-            !player->isPlayer() || !player->isLocalPlayer() || !player->hasRuntimeID() ||
+            !player->isPlayer() || !player->hasRuntimeID() ||
             player->mRemoved || !player->mLevel || !player->isAlive() || player->isSleeping() ||
             player->isSpectator() || player->isInvisible() || player->getStatusFlag(ActorFlags::IsInUi)) return;
         auto& screen=render->mScreenContext;
         MOVES_STEP(5);
         if (screen.isDrawingFirstPersonObjects || screen.isCapturingPanorama || screen.isDrawingUI ||
             screen.isDrawingPersistentUIElement || screen.isDrawingEditorSelectionHighlight ||
-            render->mIsRenderingOnMap || render->mClientInstance.getLocalPlayer()!=player) return;
+            render->mIsRenderingOnMap) return;
+        auto* viewer=render->mClientInstance.getLocalPlayer();
+        if (!viewer) return;
+        bool remote=!player->isLocalPlayer();
+        if (remote==(viewer==player)) return;
         // A nested avatar draw can have a clear hand-pass flag while the
         // active perspective is still first-person.
         int view=render->mClientInstance.getOptions().getPlayerViewPerspective();
-        if (view!=1 && view!=2) return;
+        if (view!=1 && view!=2 && !(remote && view==0)) return;
         auto slot=std::uint32_t(screen.subClientId);
         MOVES_STEP(6);
         if (slot>=4 || !std::isfinite(render->mFrameAlpha)) return;
@@ -250,10 +255,11 @@ struct Scope {
             }
         if (edits.size()>=16) return;
         MOVES_STEP(9);
-        if (foreignMode(std::uint64_t(player->getRuntimeID().rawID))) { ++foreign; return; }
+        if (!remote && foreignMode(std::uint64_t(player->getRuntimeID().rawID))) { ++foreign; return; }
         float turn{};
         Frame request{slot,std::uint64_t(player->getRuntimeID().rawID),int(player->mTickCount),
-                      int(player->getDimensionId()),std::clamp(float(render->mFrameAlpha),0.f,1.f),&turn};
+                      int(player->getDimensionId()),std::clamp(float(render->mFrameAlpha),0.f,1.f),
+                      remote?reinterpret_cast<std::uintptr_t>(player):0,&turn};
         Pose pose;
         MOVES_STEP(10);
         auto applied=fn(request,pose);
@@ -269,12 +275,12 @@ struct Scope {
         }
         unsigned mask=0;
         if (n!=75 && (rig::has(pose,rig::RightItem) || rig::has(pose,rig::LeftItem)))
-            mask=socketMask(*render->mClientInstance.getLocalPlayer());
+            mask=socketMask(static_cast<WorldPlayer&>(*player));
         auto result=rig::solveHands({nodes.data(),n},int(key),pose,mask);
         MOVES_STEP(12);
         if (result.layout.kind==rig::Kind::None) { ++rejected;return; }
         climb::apply(result,{nodes.data(),n},turn);
-        if (result.layout.index[rig::Root]>=0 && camera::hideAvatar(slot,request.actor,request.tick)) {
+        if (!remote && result.layout.index[rig::Root]>=0 && camera::hideAvatar(slot,request.actor,request.tick)) {
             auto& transform=result.target[rig::Root];
             if (!result.write[rig::Root]) transform=nodes[result.layout.index[rig::Root]].live;
             transform[6]=transform[7]=transform[8]=0.f;
@@ -314,7 +320,7 @@ LL_TYPE_INSTANCE_HOOK(BodyFrame,ll::memory::HookPriority::High,DataDrivenRendere
 LL_TYPE_INSTANCE_HOOK(BodyModel,ll::memory::HookPriority::High,DataDrivenModel,&DataDrivenModel::render,
     void,std::shared_ptr<::DataDrivenRenderer> renderer,ActorRenderData& data,Vec3 const& pos,Vec3 const& camera) {
     Guard guard;
-    if (!lookup.load() || Scope::top || data.mIsInUI || !data.mActor || !data.mActor->isLocalPlayer())
+    if (!lookup.load() || Scope::top || data.mIsInUI || !data.mActor || !data.mActor->isPlayer())
         return origin(std::move(renderer),data,pos,camera);
     Scope scope(nullptr,data.mActor);
     origin(std::move(renderer),data,pos,camera);
@@ -330,7 +336,7 @@ LL_TYPE_INSTANCE_HOOK(BodyController,ll::memory::HookPriority::Normal,ActorAnima
     struct Depth { Depth(){++controllers;} ~Depth(){--controllers;} } depth;
     origin(context,params,dest,weight);
     auto* player=params.mActor;
-    if (controllers!=1 || !lookup.load() || !player || !player->isLocalPlayer() ||
+    if (controllers!=1 || !lookup.load() || !player || !player->isPlayer() ||
         !player->mAnimationComponent || weight<=0.f) return;
     auto* component=player->mAnimationComponent->tryGetClient();
     if (!component || &*component->mBoneOrientations!=&dest) return;

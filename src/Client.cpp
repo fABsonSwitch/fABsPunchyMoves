@@ -24,6 +24,8 @@
 #include "mc/client/player/LocalPlayer.h"
 #include "mc/deps/input/HIDController.h"
 #include "mc/legacy/ActorRuntimeID.h"
+#include "mc/world/level/Level.h"
+#include <unordered_map>
 #include <Windows.h>
 #include <atomic>
 #include <bit>
@@ -78,6 +80,86 @@ std::atomic_bool running{},acceptKeys{},reported{},fullKeyboard{};
 std::atomic_uint pending{};
 std::shared_ptr<Bundle const> pack;
 std::mutex simulation;
+
+// Each viewer has a separate published set. No raw player pointer escapes
+// a client tick. A recycled runtime ID cannot inherit another body's pose.
+struct SeenPlayers {
+    struct Entry {
+        std::uintptr_t identity{};
+        int dimension{};
+        ReplicatedMotion motion;
+        Controller control;
+    };
+    struct Published {
+        std::uintptr_t identity{};
+        std::shared_ptr<Poses const> poses;
+    };
+    using List=std::unordered_map<std::uint64_t,Published>;
+    std::unordered_map<std::uint64_t,Entry> actors;
+    std::atomic<std::shared_ptr<List const>> visible;
+    void reset() {
+        visible.store(nullptr);
+        actors.clear();
+    }
+    std::shared_ptr<Poses const> find(body::Frame const& f) const noexcept {
+        auto list=visible.load();
+        if (!list || !f.remote) return {};
+        auto p=list->find(f.actor);
+        if (p==list->end() || f.remote!=p->second.identity) return {};
+        auto pose=p->second.poses;
+        // The local tick can precede a remote player's network step.
+        auto age=std::int64_t(f.tick)-pose->tick;
+        return age>=0 && age<=1 ? pose : nullptr;
+    }
+    template<class Enumerate>
+    void advance(std::shared_ptr<Bundle const> const& source,Enumerate enumerate) {
+        auto old=visible.load();
+        std::shared_ptr<List> next;
+        enumerate([&](std::uint64_t actor,std::uintptr_t identity,int dimension,int tick,auto observe) {
+            if (!actor || !identity || (next && next->contains(actor))) return;
+            if (!next) next=std::make_shared<List>();
+            auto found=actors.find(actor);
+            if (found!=actors.end() && (found->second.identity!=identity || found->second.dimension!=dimension))
+                actors.erase(found);
+            auto& entry=actors.try_emplace(actor).first->second;
+            entry.identity=identity;
+            entry.dimension=dimension;
+            std::shared_ptr<Poses const> before;
+            if (old) {
+                auto prev=old->find(actor);
+                if (prev!=old->end() && prev->second.identity==identity &&
+                    prev->second.poses->dimension==dimension) before=prev->second.poses;
+            }
+            Sample key;
+            key.actor=actor;key.dimension=dimension;key.tick=tick;
+            if (before && before->tick==tick && !entry.control.advances(*source,key)) {
+                (*next)[actor]={identity,before};
+                return;
+            }
+            auto s=observe(entry.motion);
+            if (s.actor!=actor || s.tick!=tick || s.dimension!=dimension || s.spectator) return;
+            auto& c=entry.control;
+            auto p=std::make_shared<Poses>();
+            p->actor=actor;p->dimension=dimension;p->tick=tick;
+            p->main=s.equipment.main;p->off=s.equipment.off;
+            p->previous=c.pose(source,s,0.f,before?before->previousDraw(s):-1.f);
+            p->current=c.pose(source,s,1.f);
+            p->greeting=c.greetingWindow();
+            p->lean=c.leanFrame();p->ride=c.rideFrame();p->cart=c.cartFrame();
+            p->swimming=c.swimFrame();
+            (*next)[actor]={identity,std::move(p)};
+        });
+        if (!next) {
+            if (old || !actors.empty()) reset();
+            return;
+        }
+        std::erase_if(actors,[&](auto const& pair) { return !next->contains(pair.first); });
+        visible.store(std::move(next));
+    }
+};
+std::array<SeenPlayers,slots> peers;
+
+
 ViewTable<slots> views;
 
 ModeSignal epicState(std::uint64_t actor=0,bool* gesture=nullptr) {
@@ -95,12 +177,12 @@ ModeSignal epicState(std::uint64_t actor=0,bool* gesture=nullptr) {
 }
 body::Receipt lookup(body::Frame const& f,Pose& result) noexcept {
     if (f.slot>=slots || !running) return {};
-    auto p=frames[f.slot].load();
+    auto p=f.remote?peers[f.slot].find(f):frames[f.slot].load();
 #ifdef PUNCHY_MOVES_TRACE
     if (p && p->tick!=f.tick && MOVES_STEP(14)<=6)
         trace::write("Tick difference",p->tick,f.tick,p->actor,f.actor);
 #endif
-    if (!p || p->actor!=f.actor || p->tick!=f.tick || p->dimension!=f.dimension) return {};
+    if (!p || p->actor!=f.actor || (!f.remote && p->tick!=f.tick) || p->dimension!=f.dimension) return {};
     if (!std::isfinite(f.alpha)) return {};
     result=p->greeting.at(p->previous,p->current,f.alpha);
     p->lean.apply(result,f.alpha);
@@ -159,6 +241,7 @@ void clear() {
     for (auto& k:held) k=false;
     for (auto& f:frames) f.store(nullptr);
     for (auto& c:controllers) c.reset();
+    for (auto& list:peers) list.reset();
     views.reset();
     gestureExit={};
     body::reset();
@@ -281,6 +364,29 @@ void advance(LocalPlayer& player) {
         std::copy_n(cfg->keys.begin()+settings::Hello,bindings.size(),bindings.begin());
         emotes::tick(player,*pack,usable,bindings);
     }
+    // Read replicated actors only on the client simulation thread. Local
+    // combat, editor menus and hand inputs belong to the viewer alone.
+    if (cfg->enabled && player.mLevel && !client.isLeavingGame() && player.getLevel().isClientSide()) {
+        auto& scene=player.getLevel();
+        int dimension=int(player.getDimensionId());
+        try {
+            peers[slot].advance(pack,[&](auto collect) {
+                scene.forEachPlayer([&](::Player& actor) {
+                    if (&actor!=&player && !actor.isLocalPlayer() && actor.hasRuntimeID() &&
+                        !actor.mRemoved && actor.mLevel && &actor.getLevel()==&scene &&
+                        int(actor.getDimensionId())==dimension && actor.isAlive() && !actor.isSleeping() &&
+                        !actor.isSpectator() && !actor.isInvisible() && actor.mAnimationComponent) {
+                        collect(std::uint64_t(actor.getRuntimeID().rawID),
+                                reinterpret_cast<std::uintptr_t>(static_cast<::Actor*>(&actor)),
+                                dimension,int(actor.mTickCount),
+                                [&](ReplicatedMotion& previous) { return captureReplicated(actor,*pack,previous); });
+                    }
+                    return true;
+                });
+            });
+        } catch (...) { peers[slot].reset(); }
+    } else peers[slot].reset();
+
     auto s=capture(player,*pack);
     s.foreign=!available;
     camera::publish(slot,player,s,preview.value_or(cfg->camera),mode,focus || preview.has_value());

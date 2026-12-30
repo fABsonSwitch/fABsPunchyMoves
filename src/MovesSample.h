@@ -44,6 +44,15 @@ struct Waterline {
     }
 };
 
+// Signal history for a replicated player. No local control/slot state or
+// model pointers are shared with the observer.
+struct ReplicatedMotion {
+    double x{},y{},z{};
+    int tick{},hurt{},swing{};
+    bool ready{},blocked{},fishing{};
+    std::string held;
+};
+
 struct Sample {
     std::uint64_t actor{};
     std::int32_t dimension{}, tick{};

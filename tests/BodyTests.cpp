@@ -99,6 +99,7 @@ struct Actor {
     int getDimensionId() const { return dimension; }
     bool getStatusFlag(ActorFlags) const { return inUi; }
 };
+using WorldPlayer=Actor;
 bool combat{};
 unsigned protectedHands{},socketQueries{};
 unsigned socketMask(Actor&) { ++socketQueries;return protectedHands; }
@@ -243,6 +244,52 @@ void exercise(fixtures::Input nodes) {
         receipt=publish();
     }
     auto& screen=render.mScreenContext;
+    // A remote body belongs to its own actor even in first-person view.
+    {
+        Actor observer;
+        observer.id.rawID=99;
+        render.mClientInstance.active=&observer;
+        player.local=false;
+        combat=true;
+        auto remote=std::make_shared<host::Poses>();
+        remote->actor=42;remote->tick=8;remote->dimension=3;
+        remote->current.set(slot(Bone::LeftArm,Component::Rotation),{-29.,0.,0.});
+        remote->previous=remote->current;
+        auto list=std::make_shared<host::SeenPlayers::List>();
+        (*list)[42]={reinterpret_cast<std::uintptr_t>(&player),remote};
+        host::peers[1].visible.store(list);
+        for (int view:{0,1,2}) for (bool direct:{false,true}) {
+            render.mClientInstance.view=view;
+            unchanged();
+            Scope draw(direct?nullptr:&render,direct?&player:nullptr);
+            draw.apply(*component,joints);
+            assert(!draw.edits.empty());
+            assert(std::abs(raw(rig::LeftArm)[3]+29.f)<1.e-4f);
+            draw.submitFace();assert(!face::submissions);
+        }
+        unchanged();
+        for (int tick:{7,9,10}) {
+            player.mTickCount=tick;
+            Scope draw(&render,nullptr);
+            draw.apply(*component,joints);
+            assert(draw.edits.empty()==(tick!=9));
+        }
+        player.mTickCount=8;
+        for (int i=0;i<4;++i) {
+            screen.isDrawingFirstPersonObjects=i==0;
+            screen.isDrawingUI=i==1;
+            player.dimension=i==2?2:3;
+            if (i==3) host::peers[1].reset();
+            Scope draw(&render,nullptr);
+            draw.apply(*component,joints);
+            assert(draw.edits.empty());
+        }
+        player.local=true;
+        combat=false;
+        render.mClientInstance.active=&player;
+        unchanged();
+    }
+
     for (int view:{0,3,-1}) for (bool nested:{true,false}) {
         render.mClientInstance.view=view;
         Scope draw(nested?nullptr:&render,&player);
