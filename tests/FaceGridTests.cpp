@@ -57,6 +57,21 @@ static void trials() {
     CHECK(pair && pair->eyes[1].pupilX==5 && pair->eyes[0].pupilX==2);
     CHECK(pair->offset(1,.1f,.2f)==0 && pair->offset(0,1.f,.2f)==0);
     CHECK(pair->offset(0,-1.f,.2f)==-1.f && pair->offset(1,1.f,.2f)==1.f);
+    // A dark fringe covers the entire forehead. Pick a cheek cell from
+    // below each eye instead of sampling the hair for the close animation.
+    auto fringe=g;
+    for (int y=8;y<12;++y) for (int x=8;x<16;++x) fringe.texels[y*64+x]=0xff292929u;
+    for (int x:{0,3,4,7}) fringe.texels[12*64+8+x]=0xff994925u;
+    auto lower=classicEyes(fringe);
+    CHECK(lower && lower->eyes[0].lidY==5 && lower->eyes[1].lidY==5 &&
+          lower->eyes[0].lidX==1 && lower->eyes[1].lidX==6);
+    // A side part leaves suitable skin beside just one eye.
+    auto side=g;
+    for (int y=8;y<12;++y) for (int x=8;x<11;++x) side.texels[y*64+x]=0xffce7f37u;
+    auto mixed=classicEyes(side);
+    CHECK(mixed && mixed->eyes[0].lidX==0 && mixed->eyes[0].lidY==4 &&
+          mixed->eyes[1].lidX==6 && mixed->eyes[1].lidY==3);
+
     g.texels[12*64+42]=0xff000000u;
     CHECK(!classicEyes(g) && classicEyes(g,false));
 }

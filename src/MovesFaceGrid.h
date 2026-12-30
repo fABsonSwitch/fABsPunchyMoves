@@ -115,6 +115,92 @@ struct Pair {
     }
 };
 
+namespace detail {
+// Expressions' FaceFinder weights the central face more strongly than the
+// hairline, then searches above each eye for a valid skin-coloured lid.
+// Keep this step separate from eye detection. Hair over a recognised eye
+// must not become a dark/orange eyelid as the player blinks.
+inline void lids(Pair& pair, Grid const& grid,bool hat) {
+    constexpr int prior[8][4]{{1,1,1,1},{1,2,2,3},{2,5,6,8},{3,7,9,16},
+                              {4,7,8,20},{5,9,9,14},{5,9,8,8},{3,6,5,5}};
+    auto distance=[](Pixel a,Pixel b) { return int(std::sqrt(double(distance2(a,b)))); };
+    auto light=[](Pixel c) { return (channel(c,16)*299+channel(c,8)*587+channel(c,0)*114)/1000; };
+    auto chroma=[](Pixel c) {
+        auto r=channel(c,16),g=channel(c,8),b=channel(c,0);
+        return std::max({r,g,b})-std::min({r,g,b});
+    };
+    auto shade=[&](Pixel a,Pixel b) {
+        auto d=distance(a,b),delta=chroma(a)-chroma(b);
+        return int(std::sqrt(double(d*d+2*delta*delta)));
+    };
+    std::array<Pixel,64> base{};
+    std::array<bool,64> covered{},top{};
+    std::array<int,64> wave{},weight{};
+    for (int i=0;i<64;++i) {
+        base[i]=grid.at(8+i%8,8+i/8);
+        covered[i]=hat && grid.at(40+i%8,8+i/8)>=0x80000000u;
+    }
+    int tail=0;
+    for (int i=0;i<8;++i) { top[i]=true;wave[tail++]=i; }
+    for (int read=0;read<tail;++read) {
+        int i=wave[read];
+        for (int j:{i-8,i-1,i+1,i+8}) {
+            if (j<0 || j>63 || top[j] || std::abs(i%8-j%8)>1 || distance(base[i],base[j])>30) continue;
+            top[j]=true;
+            wave[tail++]=j;
+        }
+    }
+    for (int i=0;i<64;++i) {
+        int x=i%8;
+        if (base[i]>=0x80000000u)
+            weight[i]=prior[i/8][std::min(x,7-x)]*(top[i]?3:5)*(covered[i]?1:4);
+    }
+    Pixel tone{};
+    std::int64_t best=-1;
+    for (Pixel c:base) {
+        if (c<0x80000000u) continue;
+        std::int64_t score=0;
+        for (int i=0;i<64;++i) score+=weight[i]*std::max(0,40-shade(c,base[i]));
+        score=score*(light(c)<32?3:5)*(chroma(c)>=20?512+light(c):512)/512;
+        if (score>best || (score==best && (light(c)>light(tone) ||
+            (light(c)==light(tone) && c>tone)))) {tone=c;best=score;}
+    }
+    int sum=0,r=0,g=0,b=0;
+    for (int i=0;i<64;++i) {
+        auto w=weight[i]*std::max(0,36-shade(base[i],tone));
+        sum+=w;
+        r+=w*channel(base[i],16);
+        g+=w*channel(base[i],8);
+        b+=w*channel(base[i],0);
+    }
+    if (!sum) return;
+    tone=0xff000000u|(Pixel((r+sum/2)/sum)<<16)|(Pixel((g+sum/2)/sum)<<8)|Pixel((b+sum/2)/sum);
+    auto usable=[&](int x,int y) {
+        for (auto& eye:pair.eyes)
+            if (x>=eye.x && x<eye.x+eye.width && y>=eye.y && y<eye.y+eye.height) return false;
+        auto i=y*8+x;
+        return !covered[i] && weight[i]>0 && distance(tone,base[i])<=40;
+    };
+    for (auto& eye:pair.eyes) {
+        int center=2*eye.x+eye.width-1;
+        auto inner=[&](int x){ return (eye.side()==0?2*x<center:2*x>center)?0:1; };
+        int rank=999;
+        for (int y=eye.y-1;y>=0 && rank==999;--y) {
+            for (int x=eye.x;x<eye.x+eye.width;++x) if (usable(x,y)) {
+                int cost=2*std::abs(2*x-center)+inner(x);
+                if (cost<rank) { rank=cost;eye.lidX=x;eye.lidY=y; }
+            }
+        }
+        if (rank<999) continue;
+        for (int y=0;y<8;++y) for (int x=0;x<8;++x) if (usable(x,y)) {
+            int cost=4*(2*std::abs(y-eye.y)+std::abs(2*x-center))+(y<eye.y?0:2)+inner(x);
+            if (cost<rank) { rank=cost;eye.lidX=x;eye.lidY=y; }
+        }
+    }
+}
+} // namespace detail
+
+
 // Accept just the classic symmetric front-face patterns. A front-layer
 // obstruction, competing row, single eye or unconventional UV is a pass.
 inline std::optional<Pair> classicEyes(Grid const& grid,bool hat=true) {
@@ -151,6 +237,7 @@ inline std::optional<Pair> classicEyes(Grid const& grid,bool hat=true) {
         result=Pair{{Eye{edge,row,cols,1,1,row-1,edge,row,edge+1,cols-1},
                      Eye{5,row,cols,1,6,row-1,7-edge,row,5,cols-1}}};
     }
+    if (result) detail::lids(*result,grid,hat);
     return result;
 }
 
