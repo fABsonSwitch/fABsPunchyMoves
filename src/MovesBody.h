@@ -81,6 +81,7 @@ struct Frame {
     RemoteRig** accepted{};
     float* turn{}; // Optional render-only body yaw delta supplied by the lookup.
     Recorded* playback{};
+    bool allowParkour{}; // Local locomotion, after priority actions have yielded.
 };
 // The timestamp and draw acceptance travel together. An alpha of zero
 // is a valid draw at the start of a tick. Only -1 means no accepted draw.

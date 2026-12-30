@@ -93,6 +93,38 @@ void put(BoneOrientationTransform& transform,Raw const& data) {
     }
 }
 
+// One submitter per hierarchy. Request only raw position/rotation channels,
+// never a live game pointer. Fall back to the original result on any mismatch.
+bool parkour(Frame const& f,std::span<rig::Node const> nodes,rig::Result& result) noexcept {
+    if (!f.allowParkour || f.remote || f.slot || !f.actor || result.layout.kind==rig::Kind::None) return false;
+    HMODULE module{};
+    if (!GetModuleHandleExW(0,L"fABsParcool.dll",&module)) return false;
+    struct Release { HMODULE m; ~Release(){FreeLibrary(m);} } release{module};
+    using Query=std::uint32_t (*)(std::uint32_t,std::uint64_t,int,int,float,float const*,float*,std::uint32_t);
+    auto sample=std::bit_cast<Query>(GetProcAddress(module,"fABsParcool_SampleBodyV1"));
+    if (!sample) return false;
+    static_assert(rig::RightItem==8);
+    std::array<float,48> rest{},live{};
+    for (unsigned i=0;i<8;++i) {
+        auto& node=nodes[result.layout.index[i]];
+        std::copy_n(node.rest.begin(),6,rest.begin()+6*i);
+        std::copy_n(node.live.begin(),6,live.begin()+6*i);
+    }
+    if (sample(f.slot,f.actor,f.tick,f.dimension,f.alpha,rest.data(),live.data(),48)!=1) return false;
+    for (float value:live) if (!(std::abs(value)<=1024.f)) return false;
+    result.write.reset();
+    for (unsigned i=0;i<rig::Count;++i) {
+        if (i==rig::RightItem || i==rig::LeftItem || result.layout.index[i]<0) continue;
+        auto& node=nodes[result.layout.index[i]];
+        auto& target=result.target[i];
+        target=node.live;
+        if (i<8) std::copy_n(live.begin()+6*i,6,target.begin());
+        else std::copy_n(node.rest.begin(),6,target.begin()); // Unbent Java elbows and knees
+        result.write.set(i);
+    }
+    return true;
+}
+
 struct Edit {
     std::shared_ptr<AnimationComponent> component;
     SkeletalHierarchyIndex hierarchy;
@@ -103,7 +135,7 @@ struct Edit {
     // Vanilla look-at sets the head to entity-relative rotation. This
     // rig solves a local head under the torso, including inverse body turn.
     // Keep both in the same space just for this draw and its nested passes.
-    bool restoreEntityHead{};
+    bool restoreEntityHead{},delegated{},hideRoot{};
     void inheritHead(size_t index,Bones::value_type& bone) {
         if (index!=rig::Head) return;
         auto& mode=bone.mRotationRelativeMode;
@@ -122,6 +154,8 @@ struct Edit {
                 if (live[j]!=pose.target[i][j]) {
                     saved[i][j]=live[j];
                 }
+            if (delegated && (i!=rig::Root || !hideRoot))
+                std::copy_n(live.begin()+6,3,pose.target[i].begin()+6);
             rig::preserveMasks(rig::Part(i),live,pose.target[i]);
             inheritHead(i,b);
             put(*b.mTransform,pose.target[i]);
@@ -173,6 +207,7 @@ struct Scope {
     void submitFace() const noexcept {
         if (previous || edits.empty() || epoch!=generation.load() || !lookup.load()) return;
         for (auto const& edit:edits) {
+            if (edit.delegated) continue;
             auto& params=*edit.component->mRenderParams;
             auto* render=ctx?ctx:directContext;
             if (!render || (!ctx && render!=params.mBaseActorRenderContext)) continue;
@@ -283,8 +318,10 @@ struct Scope {
                                    : rig::solveHands({nodes.data(),n},int(key),pose,mask);
         MOVES_STEP(12);
         if (result.layout.kind==rig::Kind::None) { ++rejected;return; }
-        climb::apply(result,{nodes.data(),n},turn);
-        if (!remote && result.layout.index[rig::Root]>=0 && camera::hideAvatar(slot,request.actor,request.tick)) {
+        bool delegated=parkour(request,{nodes.data(),n},result);
+        if (!delegated) climb::apply(result,{nodes.data(),n},turn);
+        bool hideRoot=!remote && result.layout.index[rig::Root]>=0 && camera::hideAvatar(slot,request.actor,request.tick);
+        if (hideRoot) {
             auto& transform=result.target[rig::Root];
             if (!result.write[rig::Root]) transform=nodes[result.layout.index[rig::Root]].live;
             transform[6]=transform[7]=transform[8]=0.f;
@@ -301,6 +338,7 @@ struct Scope {
         edits.push_back({player->mAnimationComponent,key,frame,n,result,{}});
         if (!ctx) directContext=render;
         auto& edit=edits.back();
+        edit.delegated=delegated; edit.hideRoot=hideRoot;
         for (size_t i=0;i<rig::Count;++i) if (result.write[i]) {
             auto index=size_t(result.layout.index[i]);
             edit.saved[i]=nodes[index].live;
@@ -309,7 +347,8 @@ struct Scope {
         }
         if (savedReplay) accepted->lastReplay.store(std::move(savedReplay));
         if (remote && accepted) accepted->record({frame,int(key),std::uint32_t(n)});
-        applied->store(request.alpha);
+        // The delegated draw has no Moves sockets or prior touchdown pose.
+        applied->store(delegated ? -1.f : request.alpha);
         if (result.layout.kind==rig::Kind::Stock) ++stock; else ++epic;
         for (auto p:{rig::LeftItem,rig::RightItem})
             if (result.write[p]) ++socketWrites;

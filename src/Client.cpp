@@ -116,6 +116,7 @@ struct Poses {
             std::int64_t(tick)+1!=sample.tick) return -1.f;
         return drawn.load();
     }
+    bool allowParkour{};
     Pose previous,current;
     GreetingWindow greeting;
     movement::LeanFrame lean;
@@ -345,6 +346,7 @@ body::Receipt lookup(body::Frame& f,Pose& result) noexcept {
 #endif
     if (!p || p->actor!=f.actor || (!f.remote && p->tick!=f.tick) || p->dimension!=f.dimension) return {};
     if (!std::isfinite(f.alpha)) return {};
+    f.allowParkour=!f.remote && p->allowParkour;
     if (f.remote && f.playback && f.accepted && p->stockPose(*f.playback)) {
         *f.accepted=&p->rig;
         return {p,&p->drawn};
@@ -597,6 +599,11 @@ void advance(LocalPlayer& player) {
         auto old=frames[slot].load();
         next->previous=c.pose(pack,s,0.f,old?old->previousDraw(s):-1.f);
         next->current=c.pose(pack,s,1.f);
+        auto const& state=c.state();
+        next->allowParkour=!s.attack && !s.mining && !s.usingItem && !s.shield && !s.hurt &&
+            !s.climbing && !s.gliding && !s.flying && s.riding.empty() &&
+            state.item.empty() && state.reaction.empty() && state.equipment.empty() &&
+            state.emote.empty() && !c.emotePlaying() && next->resumeTick==3;
         next->greeting=c.greetingWindow();
         next->lean=c.leanFrame();
         next->ride=c.rideFrame();
