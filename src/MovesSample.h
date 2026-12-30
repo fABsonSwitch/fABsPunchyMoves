@@ -78,7 +78,7 @@ struct Sample {
     struct Equipment {
         int main{-1},off{-1};
         std::array<int,4> worn{-1,-1,-1,-1};
-        std::string mainGroup,offGroup;
+        std::string mainGroup,offGroup,mainItem,offItem;
     } equipment;
     Waterline line;
     bool fence{},wading{},nearShallow{};

@@ -167,11 +167,22 @@ struct Request {
     bool occupied{};
     size_t variant{};
     std::string phase{};
+    std::string item{};
 };
 namespace detail {
 inline Document const* find(Document const& table, std::string const& key) {
     auto i = table.find(key);
     return i == table.end() ? nullptr : &*i;
+}
+// CompatFormat v2 items are keyed by registry ID. A pack can override
+// just one verb. All other verbs still fall through to the family and defaults.
+inline Document const* animation(Document const* node,std::string const& verb) {
+    auto list=node?find(*node,"animations"):nullptr;
+    return list?find(*list,verb):nullptr;
+}
+inline Document const* specific(Document const& rules,std::string const& id) {
+    auto items=id.empty()?nullptr:find(rules,"items");
+    return items?find(*items,id):nullptr;
 }
 inline void merge(Document& target, Document const& node) {
     if (node.is_string()) target["clip"] = node;
@@ -258,11 +269,14 @@ inline std::optional<Action> action(Bundle const& bundle, Request const& request
     using detail::find;
     auto const& rules = bundle.compat;
     auto group = request.group.empty() ? find(rules,"empty_hand") : find(rules.at("item_groups"), request.group);
-    auto animations = group ? find(*group, "animations") : nullptr;
-    auto entry = animations ? find(*animations, request.action) : nullptr;
+    auto item = detail::specific(rules,request.item);
+    auto entry = detail::animation(item,request.action);
+    if (!entry) entry=detail::animation(group,request.action);
     Document spec = Document::object();
     if (entry) {
-        if (auto seq = find(*group,"sequence")) {
+        auto seq=item?find(*item,"sequence"):nullptr;
+        if (!seq && group) seq=find(*group,"sequence");
+        if (seq) {
             if (auto defaults = find(*seq, "defaults")) detail::merge(spec, *defaults);
             if (auto legs = find(*seq,"legs_locomotion_retain")) spec["legs_locomotion_retain"] = *legs;
         }
@@ -272,8 +286,8 @@ inline std::optional<Action> action(Bundle const& bundle, Request const& request
     bool overIdle=false;
     auto bound=detail::bind(bundle,std::move(spec),request,overIdle);
     if (bound && overIdle && !request.action.starts_with("idle") && !request.action.starts_with("equip") &&
-        animations && find(*animations,"idle")) {
-        if (auto idle=action(bundle,{request.group,"idle",request.hand,request.occupied})) bound->underlay=idle->clip;
+        (detail::animation(item,"idle") || detail::animation(group,"idle"))) {
+        if (auto idle=action(bundle,{request.group,"idle",request.hand,request.occupied,0,{},request.item})) bound->underlay=idle->clip;
     }
     return bound;
 }

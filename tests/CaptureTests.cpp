@@ -197,6 +197,59 @@ int main(){
     auto pack=parse(line);
     assert(hookCapture());
     {
+        // Reproduce data/minecraft/tags/item/swords.json from both Epic Fight
+        // references. The integration does not infer tags from arbitrary suffixes.
+        ::Player other;
+        ReplicatedMotion memory;
+        auto family=[&](std::string id,bool epic) {
+            other.primary={id,nullptr,42};
+            ++other.mTickCount;
+            return captureReplicated(other,pack,memory,-1,epic);
+        };
+        for (std::string material:{"wooden","stone","iron","golden","diamond","netherite"}) {
+            for (auto type:{"dagger","greatsword","longsword","spear","tachi"}) {
+                auto id="epicfight:"+material+"_"+type;
+                assert(family(id,false).group.empty());
+                auto s=family(id,true);
+                assert(s.group=="SWORD" && s.equipment.mainGroup==s.group);
+                auto a=action(pack,movement::ItemDriver::request(s,"attack"));
+                assert(a && a->clip->id=="sword_attack_1_right");
+            }
+        }
+        for (auto id:{"epicfight:glove","epicfight:uchigatana"}) assert(family(id,true).group=="SWORD");
+        for (auto id:{"epicfight:bokken","epicfight:copper_spear","other:iron_greatsword",
+                      "epicfight:iron_tachi_alt","epicfight:iron_sword"}) assert(family(id,true).group.empty());
+        assert(family("minecraft:iron_spear",true).group=="SPEAR");
+        LocalPlayer avatar;
+        avatar.primary={"epicfight:diamond_dagger",nullptr,45};
+        assert(capture(avatar,pack,true).group=="SWORD");
+        assert(capture(avatar,pack).group.empty());
+        auto id="epicfight:iron_greatsword";
+        other.other={"epicfight:glove",nullptr,48};
+        pack.compat["items"][id]["animations"]["attack"]["clip"]="trident_attack_1";
+        auto sample=family(id,true);
+        assert(sample.equipment.mainItem==id && sample.equipment.offItem=="epicfight:glove");
+        assert(sample.equipment.offGroup=="SWORD");
+        auto a=action(pack,movement::ItemDriver::request(sample,"attack"));
+        assert(a && a->clip->id=="trident_attack_1_right");
+        auto mining=action(pack,movement::ItemDriver::request(sample,"mining"));
+        assert(mining && mining->clip==action(pack,{"SWORD","mining"})->clip);
+        auto unrelated=family("epicfight:stone_greatsword",true);
+        auto regular=action(pack,movement::ItemDriver::request(unrelated,"attack"));
+        assert(regular && regular->clip->id=="sword_attack_1_right");
+        pack.compat["items"]["custom:tool"]["animations"]["attack"]["clip"]="sword_attack_2";
+        auto custom=action(pack,movement::ItemDriver::request(family("custom:tool",false),"attack"));
+        assert(custom && custom->clip->id=="sword_attack_2_right");
+        pack.compat.erase("items");
+        auto groups=pack.compat.at("item_groups");
+        pack.compat["item_groups"].erase("SWORD");
+        auto noGroup=family(id,true);
+        assert(noGroup.group.empty());
+        assert(action(pack,movement::ItemDriver::request(noGroup,"attack"))->clip==action(pack,{"DEFAULT","attack"})->clip);
+        pack.compat["item_groups"]=std::move(groups);
+    }
+
+    {
         ::Player other;
         ReplicatedMotion memory;
         other.mTickCount=1;

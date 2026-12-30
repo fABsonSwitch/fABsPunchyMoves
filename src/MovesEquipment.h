@@ -11,8 +11,9 @@ struct EquipmentDriver {
         if (!a.fade) a.fade=.10;
         player.play(a,Priority::Item,true);
     }
-    static bool changeHand(Bundle const& b,Player& player,std::string const& group,Hand side) {
-        auto a=action(b,{group,"item_change",side});
+    static bool changeHand(Bundle const& b,Player& player,std::string const& group,Hand side,
+                           std::string const& item) {
+        auto a=action(b,{group,"item_change",side,false,0,{},item});
         if (!a) return false;
         play(player,*a);
         return true;
@@ -30,9 +31,9 @@ struct EquipmentDriver {
         }
         if (mainChanged && offChanged && now.main==old.off && now.off==old.main) {
             swap=true;
-            bool changed=changeHand(b,right,now.mainGroup,Hand::Right);
-            changed=changeHand(b,left,now.offGroup,Hand::Left) || changed;
-            if (!changed) if (auto a=action(b,{now.mainGroup,"item_switch"})) play(right,*a);
+            bool changed=changeHand(b,right,now.mainGroup,Hand::Right,now.mainItem);
+            changed=changeHand(b,left,now.offGroup,Hand::Left,now.offItem) || changed;
+            if (!changed) if (auto a=action(b,{now.mainGroup,"item_switch",Hand::Right,false,0,{},now.mainItem})) play(right,*a);
         }
         bool head=false,suit=false;
         for (std::size_t i=0;i<now.worn.size();++i)

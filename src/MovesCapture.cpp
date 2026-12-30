@@ -176,9 +176,25 @@ void captureEntry(Avatar& player,Sample& s) {
 }
 
 
+// The 21.17.3.1 and 21.18.0 minecraft:swords tags contain the same 32
+// Epic items. Moves tests that tag before SPEARS, including for Epic's own
+// spear and glove. Bokken is not in the tag. Leave unrelated namespaces alone.
+constexpr bool epicSword(std::string_view id) {
+    if (!id.starts_with("epicfight:")) return false;
+    id.remove_prefix(10);
+    if (id=="glove" || id=="uchigatana") return true;
+    auto split=id.find('_');
+    if (split==id.npos) return false;
+    auto material=id.substr(0,split),kind=id.substr(split+1);
+    return (material=="wooden" || material=="stone" || material=="iron" ||
+            material=="golden" || material=="diamond" || material=="netherite") &&
+           (kind=="dagger" || kind=="greatsword" || kind=="longsword" || kind=="spear" || kind=="tachi");
+}
+
 // ItemAnimationBindings.groupFor in Punchy Moves 1.1d. Restrict material
 // families to vanilla identifiers instead of guessing another mod's tags.
-std::string_view groupFor(std::string_view id,Animation animation,bool food) {
+std::string_view groupFor(std::string_view id,Animation animation,bool food,bool epic) {
+    if (epic && epicSword(id)) return "SWORD";
     if (!id.starts_with("minecraft:")) return {};
     auto name=id.substr(10);
     if (name=="shield") return "SHIELD";
@@ -303,7 +319,7 @@ void capturePosture(Avatar& p,Sample& s) {
 }
 
 template<class Avatar>
-bool captureEquipment(Avatar& p,Sample& s,Bundle const& bundle) {
+bool captureEquipment(Avatar& p,Sample& s,Bundle const& bundle,bool epic) {
     auto const& main=p.getCarriedItem();
     s.mainRocket=!main.isNull() && events::group(main.getTypeName())=="FIREWORK";
     auto const& off=p.getOffhandSlot();
@@ -311,12 +327,16 @@ bool captureEquipment(Avatar& p,Sample& s,Bundle const& bundle) {
     using Armor=SharedTypes::Legacy::ArmorSlot;
     for (unsigned i=0;i<s.equipment.worn.size();++i)
         s.equipment.worn[i]=token(p.getArmor(Armor(i)));
-    auto family=[](ItemStack const& item) {
+    auto family=[epic](ItemStack const& item) {
         return item.isNull()?std::string_view{}:groupFor(item.getTypeName(),
-            item.mItem?item.mItem->mUseAnim:Animation::None,item.mItem && item.mItem->isFood());
+            item.mItem?item.mItem->mUseAnim:Animation::None,item.mItem && item.mItem->isFood(),epic);
     };
     s.equipment.mainGroup=family(main);
     s.equipment.offGroup=family(off);
+    if (auto specific=detail::find(bundle.compat,"items");specific && !specific->empty()) {
+        if (!main.isNull()) s.equipment.mainItem=main.getTypeName();
+        if (!off.isNull()) s.equipment.offItem=off.getTypeName();
+    }
     auto isShield=[](ItemStack const& item){return !item.isNull() && item.getTypeName()=="minecraft:shield";};
     bool blocking=p.isBlocking();
     s.shield=blocking && (isShield(main)||isShield(off));
@@ -356,7 +376,7 @@ void measureSurface(Avatar& p,Sample& s,Bundle const& bundle) {
 }
 } // namespace
 
-Sample captureReplicated(::Player& p,Bundle const& bundle,ReplicatedMotion& prev,int timelineTick) {
+Sample captureReplicated(::Player& p,Bundle const& bundle,ReplicatedMotion& prev,int timelineTick,bool epic) {
     Sample s;
     if (!p.hasRuntimeID() || !p.mLevel || !p.isAlive() || p.isLocalPlayer()) return s;
     s.actor=std::uint64_t(p.getRuntimeID().rawID);
@@ -365,7 +385,7 @@ Sample captureReplicated(::Player& p,Bundle const& bundle,ReplicatedMotion& prev
     if (timelineTick>=0) s.tick=timelineTick;
     captureEntry(p,s);
     measureSurface(p,s,bundle);
-    bool blocking=captureEquipment(p,s,bundle);
+    bool blocking=captureEquipment(p,s,bundle,epic);
     auto damage=p.getEntityContext().tryGetComponent<MobHurtTimeComponent>();
     int hurt=damage ? int(damage->mValue) : 0;
     bool blocked=s.shield && (p.getStatusFlag(ActorFlags::BlockedUsingShield) ||
@@ -390,7 +410,7 @@ Sample captureReplicated(::Player& p,Bundle const& bundle,ReplicatedMotion& prev
 }
 
 
-Sample capture(LocalPlayer& p,Bundle const& bundle) {
+Sample capture(LocalPlayer& p,Bundle const& bundle,bool epic) {
     Sample s;
     unsigned index=unsigned(p.getClientSubId());
     if (index>=tracks.size() || !p.hasRuntimeID() || !p.mLevel || !p.isAlive()) return s;
@@ -424,7 +444,7 @@ Sample capture(LocalPlayer& p,Bundle const& bundle) {
     }
     auto damage=ctx.tryGetComponent<MobHurtTimeComponent>();
     int hurt=damage ? int(damage->mValue) : 0;
-    bool blocking=captureEquipment(p,s,bundle);
+    bool blocking=captureEquipment(p,s,bundle,epic);
     auto const& main=p.getCarriedItem();
     auto const& off=p.getOffhandSlot();
     bool blocked=s.shield && (p.getStatusFlag(ActorFlags::BlockedUsingShield) ||

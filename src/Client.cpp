@@ -561,7 +561,8 @@ void advance(LocalPlayer& player) {
                                 reinterpret_cast<std::uintptr_t>(static_cast<::Actor*>(&actor)),
                                 dimension,int(actor.mTickCount),
                                 [&](ReplicatedMotion& previous) {
-                                    return captureReplicated(actor,*pack,previous,timeline.tick);
+                                    return captureReplicated(actor,*pack,previous,timeline.tick,
+                                                             mode==ModeSignal::Build || mode==ModeSignal::Combat);
                                 });
                     }
                     return true;
@@ -570,7 +571,7 @@ void advance(LocalPlayer& player) {
         } catch (...) { peers[slot].reset(); }
     } else peers[slot].reset();
 
-    auto s=capture(player,*pack);
+    auto s=capture(player,*pack,mode==ModeSignal::Build || mode==ModeSignal::Combat);
     // An accepted Epic Fight emote claims the body without switching cameras.
     auto updateCamera=[&](movement::SwimHeightFrame const& swimming) {
         s.foreign=!available;

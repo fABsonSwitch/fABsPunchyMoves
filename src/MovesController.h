@@ -26,13 +26,12 @@ struct ItemDriver {
     static Document const* group(Bundle const& b,Sample const& s) {
         return detail::find(b.compat.at("item_groups"),s.group);
     }
-    static bool defines(Document const* g,char const* id) {
-        auto a=g?detail::find(*g,"animations"):nullptr;
-        return a && a->contains(id);
+    static bool defines(Bundle const& b,Sample const& s,char const* id) {
+        return detail::animation(detail::specific(b.compat,s.item),id) || detail::animation(group(b,s),id);
     }
     static Request request(Sample const& s,std::string verb,std::string phase={}) {
         return {s.group.empty() && !s.item.empty() && s.item!="minecraft:air" ? "DEFAULT" : s.group,
-                std::move(verb),s.left?Hand::Left:Hand::Right,s.occupied,0,std::move(phase)};
+                std::move(verb),s.left?Hand::Left:Hand::Right,s.occupied,0,std::move(phase),s.item};
     }
     static bool drink(std::string const& id) {
         return id.ends_with("potion") || id.ends_with("milk_bucket") || id.ends_with("honey_bottle");
@@ -66,10 +65,10 @@ struct ItemDriver {
             held.play(*a,Priority::Idle);
         };
         if (s.group=="CROSSBOW") playHeld(request(s,"crossbow",s.charged?"charged":"idle"));
-        else if (defines(g,"pose")) playHeld(request(s,"pose"));
-        else if (defines(g,"idle")) playHeld(request(s,"idle"));
+        else if (defines(b,s,"pose")) playHeld(request(s,"pose"));
+        else if (defines(b,s,"idle")) playHeld(request(s,"idle"));
         if (change && !equipment.swap && (!s.item.empty() || g) && s.item!="minecraft:air") {
-            auto verb=defines(g,"equip")?"equip":defines(g,"item_change")?"item_change":"hand_in";
+            auto verb=defines(b,s,"equip")?"equip":defines(b,s,"item_change")?"item_change":"hand_in";
             if (auto intro=action(b,request(s,verb))) {
                 if (intro->fade<=0.) intro->fade=.12;
                 actions.play(*intro,Priority::Item);
@@ -98,7 +97,7 @@ struct ItemDriver {
             auto behavior=seq.value("behavior",std::string{});
             // Primary swings on these sequences reuse their item-use clips.
             if (behavior=="flint" || behavior=="shears" ||
-                (behavior=="throwable" && !defines(g,"attack"))) {
+                (behavior=="throwable" && !defines(b,s,"attack"))) {
                 begin(b,request(s,"use"));
                 return;
             }
@@ -199,13 +198,13 @@ struct ItemDriver {
         } else if (g=="FISHING_ROD" && (s.fishing || fishing || phase=="fishing") &&
                    (!actions.current() || !sustained.empty())) {
             sustain("fishing");
-        } else if (use && !wasUse && defines(group(b,s),"use")) {
+        } else if (use && !wasUse && defines(b,s,"use")) {
             trigger("use");
         } else if (s.mining) {
             sustain("mining");
         } else if (s.attack) {
             primary(b,s);
-        } else if (use && !wasUse && !g.empty() && !defines(group(b,s),"use")) {
+        } else if (use && !wasUse && !g.empty() && !defines(b,s,"use")) {
             trigger("interact");
         }
         if (!engaged && !sustained.empty()) {
