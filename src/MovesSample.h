@@ -96,6 +96,7 @@ struct Sample {
     // Other avatars don't send local jump, crouch or movement axes. Use
     // the same displacement cutoff as ClientPlayerMotion, including seeks.
     bool replicated{};
+    unsigned replayAge{};
     void trackRemote(double dx,double dy,double dz) noexcept {
         replicated=true;
         forward=right=vertical=0.;

@@ -232,7 +232,14 @@ struct ItemDriver {
         bool change=!first && (s.item!=prev.item || s.group!=prev.group || s.left!=prev.left);
         if (first || change || s.occupied!=prev.occupied || (s.group=="CROSSBOW" && s.charged!=prev.charged))
             setHeld(b,s,first,change);
+        if (s.replayAge && s.usingItem) useTicks=s.replayAge;
         route(b,s,prev,state,first,change);
+        if (s.replayAge) {
+            double age=s.replayAge;
+            if (s.group=="BOW" && s.usingItem && age+1.>=charge)
+                age=std::max(0.,age+1.-charge);
+            actions.seekItem(age*dt);
+        }
         EmoteContext ctx{};
         ctx.onGround=s.grounded;
         ctx.spectator=s.spectator;
@@ -427,6 +434,7 @@ public:
             gap.attack=gap.hurt=gap.brokenShield=false;
             gap.instant={};
             gap.attackStart.reset();
+            gap.replayAge=0;
             for (std::int64_t i=1;i<delta;++i) { ++gap.tick; tick(b,gap); }
         }
         if (!source || delta>0) tick(b,s,source && delta==1?lastDraw:-1.f);

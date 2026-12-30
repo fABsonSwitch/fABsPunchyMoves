@@ -36,6 +36,15 @@ namespace punchy_moves {
 namespace {
 editor::GuideTimer guide;
 struct Poses {
+    struct Cue {
+        std::uint32_t kind{};
+        std::int64_t start{};
+        bool valid(int tick) const noexcept {
+            return kind>=1 && kind<=3 && start<=tick && start>=std::int64_t(tick)-32768;
+        }
+        bool operator==(Cue const&) const=default;
+    };
+
     // The replay playhead can stay on one tick while the client and
     // replicated actors keep ticking. Match the body and both sockets.
     struct Timeline {
@@ -44,6 +53,12 @@ struct Poses {
         float alpha{-1.f};
         bool paused{},seeking{};
         Timeline (*refresh)() noexcept{};
+        Cue (*query)(std::uint64_t,std::uint64_t,int,char const*) noexcept{};
+        Cue action(std::uint64_t actor,std::string const& main) const noexcept {
+            if (!active() || !query || seeking) return {};
+            auto event=query(actor,generation,tick,main.c_str());
+            return event.valid(tick)?event:Cue{};
+        }
         bool active() const noexcept { return tick>=0; }
         bool follows(Timeline const& old) const noexcept {
             if (!active()) return !old.active();
@@ -116,6 +131,7 @@ struct SeenPlayers {
         std::uintptr_t identity{};
         int dimension{};
         ReplicatedMotion motion;
+        Poses::Cue cue,received;
         Controller control;
     };
     struct Published {
@@ -170,12 +186,41 @@ struct SeenPlayers {
             auto animationTick=time.active()?time.tick:tick;
             key.actor=actor;key.dimension=dimension;key.tick=animationTick;
             if (before && before->tick==animationTick && !entry.control.advances(*source,key)) {
-                (*next)[actor]={identity,before,tick,time};
-                return;
+                // A channel can arrive after the pose on a paused seek.
+                // Reconstruct once when a new matching packet becomes visible.
+                auto late=time.action(actor,entry.motion.held);
+                if (!late.kind || late==entry.received) {
+                    (*next)[actor]={identity,before,tick,time};
+                    return;
+                }
+                entry.control.reset();
+                entry.motion={};
             }
             auto s=observe(entry.motion);
             if (s.actor!=actor || s.tick!=animationTick || s.dimension!=dimension || s.spectator) return;
+            entry.received=time.action(actor,s.item);
+            auto event=s.left || s.shield?Poses::Cue{}:entry.received;
+            if (event.kind==3 && s.group!="BOW") event={};
+            if (event.kind) {
+                bool fresh=event!=entry.cue;
+                s.attack=fresh && event.kind==1;
+                s.mining=event.kind==2;
+                s.usingItem=event.kind==3;
+                if (fresh) s.replayAge=unsigned(std::int64_t(animationTick)-event.start);
+            }
+            entry.cue=event;
             auto& c=entry.control;
+            if (s.replayAge && !c.state().steps) {
+                // A paused seek needs the previous and current key for
+                // fractional time. Prime one preceding sample, not the
+                // entire skipped stretch of the recording.
+                auto prior=s;
+                --prior.tick;
+                --prior.replayAge;
+                c.pose(source,prior,1.f);
+                s.replayAge=0;
+                s.attack=false;
+            }
             auto p=std::make_shared<Poses>();
             p->actor=actor;p->dimension=dimension;p->tick=animationTick;
             p->main=s.equipment.main;p->off=s.equipment.off;
@@ -212,6 +257,25 @@ ModeSignal epicState(std::uint64_t actor=0,bool* gesture=nullptr) {
     FreeLibrary(mod);
     return signal;
 }
+// Query bounded recorded actions. Neither client is a required dependency.
+// No game input, attack, inventory operation or network event is generated.
+Poses::Cue playbackAction(std::uint64_t actor,std::uint64_t generation,int tick,char const* main) noexcept {
+    using Query=std::uint32_t(*)(std::uint64_t,std::uint64_t,std::int64_t,char const*,std::int64_t*);
+    auto read=[&](wchar_t const* library,char const* symbol)->Poses::Cue {
+        HMODULE module{};
+        if (!GetModuleHandleExW(0,library,&module)) return {};
+        struct Release { HMODULE module; ~Release(){ FreeLibrary(module); } } release{module};
+        auto query=std::bit_cast<Query>(GetProcAddress(module,symbol));
+        if (!query) return {};
+        std::int64_t start{};
+        auto kind=query(actor,generation,tick,main,&start);
+        return {kind,start};
+    };
+    auto epic=read(L"fABsEpicFight.dll","EpicFight_ReplayActionV1");
+    if (epic.valid(tick)) return epic;
+    return read(L"fABsPunchy.dll","Punchy_ReplayActionV1");
+}
+
 // Read only the frozen state prefix of Playback's public v1 API. No
 // channel registration, editor changes or persistent module references.
 Poses::Timeline playbackTimeline() noexcept {
@@ -240,7 +304,7 @@ Poses::Timeline playbackTimeline() noexcept {
         !api->state(&s) || s.size<sizeof(s) || s.version!=1 || !(s.flags&(1u<<2)) ||
         s.tick<0 || s.tick>std::numeric_limits<int>::max()) return {};
     return {int(s.tick),s.generation,(s.flags&(1u<<8))?s.alpha:-1.f,
-            bool(s.flags&(1u<<3)),bool(s.flags&(1u<<9)),&playbackTimeline};
+            bool(s.flags&(1u<<3)),bool(s.flags&(1u<<9)),&playbackTimeline,&playbackAction};
 }
 
 body::Receipt lookup(body::Frame const& request,Pose& result) noexcept {

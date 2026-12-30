@@ -166,6 +166,64 @@ int main() {
         CHECK(peersByView.find({0,43,206,0,.5f,431},&fraction)->tick==206);
     }
 
+    {
+        // Seek inside a recorded sword stroke. The reconstructed arm must
+        // agree with sequential playback at every render fraction.
+        auto source=std::make_shared<Bundle const>(bundle);
+        static host::Poses::Cue packet;
+        packet={1,1094};
+        auto query=[](std::uint64_t actor,std::uint64_t generation,int tick,char const* main) noexcept {
+            if (actor==53 && generation==7 && tick>=1094 &&
+                std::string_view(main)=="minecraft:iron_sword") return packet;
+            return host::Poses::Cue{};
+        };
+        auto advance=[&](host::SeenPlayers& roster,int tick,int native) {
+            host::Poses::Timeline replay{tick,7,.375f,true,false,nullptr,query};
+            roster.advance(source,[&](auto collect) {
+                collect(53,531,0,native,[&](ReplicatedMotion& history) {
+                    Sample s;
+                    s.actor=53;s.tick=tick;s.item="minecraft:iron_sword";s.group="SWORD";
+                    history.held=s.item;
+                    return s;
+                });
+            },replay);
+            return roster.find({0,53,native,0,.375f,531});
+        };
+        host::SeenPlayers forward,seek,late;
+        for (int i=1094;i<1099;++i) advance(forward,i,i);
+        auto normal=advance(forward,1099,1099);
+        auto cold=advance(seek,1099,777);
+        CHECK(normal && cold && seek.actors.at(53).control.state().item=="sword_attack_1_right");
+        CHECK(cold==advance(seek,1099,778));
+        auto arm=[](auto const& p,float fraction) {
+            return p->greeting.at(p->previous,p->current,fraction).get(Bone::RightArm,Component::Rotation);
+        };
+        for (float fraction:{0.f,.125f,.375f,.75f,1.f}) {
+            auto a=rotation::quat(arm(normal,fraction));
+            auto b=rotation::quat(arm(cold,fraction));
+            CHECK(std::abs(rotation::dot(a,b))>.9999999);
+        }
+        packet={};
+        auto noAction=advance(late,1099,1);
+        CHECK(noAction && late.actors.at(53).control.state().item.empty());
+        packet={1,1094};
+        auto joined=advance(late,1099,2);
+        CHECK(joined && joined!=noAction && joined==advance(late,1099,3));
+        CHECK(arm(joined,.375f)==arm(cold,.375f));
+        CHECK(!host::Poses::Cue{}.valid(1099));
+        CHECK((!host::Poses::Cue{4,1094}.valid(1099)));
+        CHECK((!host::Poses::Cue{1,1100}.valid(1099)));
+        CHECK((!host::Poses::Cue{1,std::numeric_limits<std::int64_t>::min()}.valid(1099)));
+        packet={2,1096};
+        host::SeenPlayers mining;
+        CHECK(advance(mining,1099,2));
+        CHECK(mining.actors.at(53).control.state().item.starts_with("mine"));
+        packet={3,1096};
+        host::SeenPlayers wrong;
+        auto invalid=advance(wrong,1099,1);
+        CHECK(invalid && invalid==advance(wrong,1099,2) && wrong.actors.at(53).control.state().item.empty());
+    }
+
     // Fluid & Foolish dry crawl, Java 26.4 outer renderer included.
         // The authored 85-degree pitch is relative to its first key.
         using namespace movement;

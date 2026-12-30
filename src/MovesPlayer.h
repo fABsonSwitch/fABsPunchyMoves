@@ -157,6 +157,12 @@ public:
     }
     double time() const noexcept { return stages.empty() ? 0. : stages.back().age; }
     Clip const* current() const noexcept { return stages.empty() ? nullptr : stages.back().action.clip; }
+    // Late action delivery must not replay the windup or advance an
+    // entire actor. Move only the newly started item layer.
+    void seekItem(double elapsed) {
+        if (owner==Priority::Item && !stages.empty() && time()==0. && elapsed>0. && std::isfinite(elapsed))
+            stages.back().age=elapsed;
+    }
     bool overIdle() const {
         for (auto const& stage:stages) if (stage.action.underlay) return true;
         return false;
