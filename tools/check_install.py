@@ -21,7 +21,8 @@ DLL = MOD + ".dll"
 BUNDLE = "config/animations.bundle"
 FILES = {"manifest.json", "icon.png", DLL, BUNDLE}
 MIB = 1 << 20
-VERSION = r"(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?"
+NUMBER = r"(0|[1-9][0-9]*)"
+VERSION = rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-(dev|beta)\.{NUMBER})?"
 # Exact moves_import.encode output for the pinned Fluid & Foolish 1.0.2 and Moves 1.1+d
 # inputs in tests/test_import.py. This covers all 273 clips, their keys and compat data.
 BUNDLE_SHA256 = "b8c1173d8a864d885e40b2183b68f3918d7611635aa4c3a49ed63091d8a150df"
@@ -35,7 +36,7 @@ def require(ok, reason):
 def version_key(value):
     match = re.fullmatch(VERSION, value, flags=re.ASCII)
     require(match, "invalid version")
-    return (*map(int, match.groups()[:3]), match[4] is None, int(match[4] or 0))
+    return (*map(int, match.groups()[:3]), match[4] is None, match[4] or "", int(match[5] or 0))
 
 
 def launcher(root, version):

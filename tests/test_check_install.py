@@ -85,6 +85,17 @@ class CheckInstall(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "earlier"):
             self.check(self.archive(self.members("0.1.0"), "0.1.0"))
 
+    def test_beta_upgrade(self):
+        version = "0.2.0-beta.1"
+        self.lip.write_text(self.spec.replace(V, version), "utf-8")
+        (self.root / "xmake.lua").write_text(f'local version = "{version}"', "utf-8")
+        archive = self.archive(self.members(version), version)
+        self.assertIn("moves.json preserved", install.check(version, archive, self.zip, self.root))
+        self.assertLess(install.version_key("0.2.0-beta.2"), install.version_key("0.2.0-beta.10"))
+        self.assertLess(install.version_key("0.2.0-beta.10"), install.version_key("0.2.0"))
+        with self.assertRaisesRegex(ValueError, "invalid version"):
+            install.version_key("0.2.0-beta.01")
+
     def test_reject_trace_and_private_paths(self):
         for marker in (b"moTIOn.log", "Player hierarchy".encode("utf-16le"), b"After draw",
                        b"Tick difference", b"Shoulder selection hook", b"Shoulder native",
