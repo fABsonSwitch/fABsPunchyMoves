@@ -152,6 +152,9 @@ class Player {
     static constexpr size_t maxStages=16;
 public:
     Priority priority() const noexcept { return owner; }
+    std::string_view family() const noexcept {
+        return stages.empty()?std::string_view{}:std::string_view(stages.back().action.family);
+    }
     double time() const noexcept { return stages.empty() ? 0. : stages.back().age; }
     Clip const* current() const noexcept { return stages.empty() ? nullptr : stages.back().action.clip; }
     bool authors(Bone bone) const {

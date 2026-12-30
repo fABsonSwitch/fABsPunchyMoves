@@ -13,7 +13,11 @@ struct ItemDriver {
     SurfaceDriver surface;
     AmbientDriver ambient;
     std::string sustained;
-    size_t variant{};
+    struct Combo {
+        size_t next{};
+        int previous{};
+        std::string item;
+    } normal,sequence;
     unsigned useTicks{};
     bool mapView{}, fishing{}, consuming{}, scope{}, swing{};
     double heldWeight{1.};
@@ -49,7 +53,7 @@ struct ItemDriver {
             maceHeight=seq?detail::setting(*seq,"charge_height",3.):3.;
             maceSmash=seq?detail::setting(*seq,"smash_distance",1.5):1.5;
             actions.reset(); sustained.clear();
-            variant=useTicks=0;
+            sequence={}; useTicks=0;
             mapView=swing=false;
             fishing=s.fishing;
         }
@@ -72,19 +76,48 @@ struct ItemDriver {
             }
         }
     }
-    bool begin(Bundle const& b,Request const& req,bool sustain=false) {
+    bool begin(Bundle const& b,Request const& req,bool sustain=false,bool force=false) {
         std::string family=req.group+"/"+req.action+"/"+req.phase;
         if (sustain && family==sustained && actions.current()) return true;
         auto a=action(b,req);
         if (!a) return false;
         if (a->fade<=0.) a->fade=.1;
-        if (!actions.play(*a,Priority::Item)) return false;
+        if (!actions.play(*a,Priority::Item,force)) return false;
         // Only the punch, sword and tool layers use the flight hand mask.
         // Item sequences such as the mace retain their own bone weights.
         auto g=detail::find(b.compat.at("item_groups"),req.group);
         swing=req.action=="attack" && !(g && g->contains("sequence"));
         sustained=sustain ? std::move(family) : std::string{};
         return true;
+    }
+    void primary(Bundle const& b,Sample const& s) {
+        auto g=group(b,s);
+        bool sequenced=g && g->contains("sequence");
+        if (sequenced) {
+            auto const& seq=g->at("sequence");
+            auto behavior=seq.value("behavior",std::string{});
+            // Primary swings on these sequences reuse their item-use clips.
+            if (behavior=="flint" || behavior=="shears" ||
+                (behavior=="throwable" && !defines(g,"attack"))) {
+                begin(b,request(s,"use"));
+                return;
+            }
+            if (behavior=="mace") {
+                auto at=s.attackStart.value_or(Sample::Strike{s.grounded,s.fallDistance});
+                if (!at.grounded && at.fall>maceSmash) {
+                    begin(b,request(s,"slam"),false,true);
+                    return;
+                }
+            }
+        }
+        // Ordinary combos expire after 20 idle ticks. Item sequences use
+        // a separate 30-tick window. A rejected swing advances neither.
+        auto& chain=sequenced?sequence:normal;
+        auto hit=request(s,"attack");
+        auto const& id=s.item.empty()?s.group:s.item;
+        auto gap=std::int64_t(s.tick)-chain.previous;
+        if (chain.item==id && gap>=0 && gap<=(sequenced?30:20)) hit.variant=chain.next;
+        if (begin(b,hit)) chain={hit.variant+1,s.tick,id};
     }
     void route(Bundle const& b,Sample const& s,Sample const& prev,ControllerState const& st,
                bool first,bool change) {
@@ -123,6 +156,7 @@ struct ItemDriver {
              phase=="cast" || phase=="reel" || phase=="shield_break" || phase=="shield_hit" || phase=="attack")) {
             if (g=="CROSSBOW") trigger("crossbow",phase);
             else if (g=="SPEAR" && phase=="attack") trigger("spear","attack");
+            else if (phase=="attack") primary(b,s);
             else trigger(phase.c_str());
         } else if (g=="CROSSBOW" && ((s.attack && s.charged) || (same && prev.charged && !s.charged))) {
             trigger("crossbow","shoot");
@@ -131,7 +165,7 @@ struct ItemDriver {
         } else if (g=="BOW" || g=="TRIDENT") {
             if (wasUse && !use && previous>=minimum) trigger("release");
             else if (use) sustain(g=="BOW" && (useTicks>=charge || phase=="hold")?"hold":"charge");
-            else if (s.attack && !s.mining) trigger("attack");
+            else if (s.attack && !s.mining) primary(b,s);
         } else if (s.shield || (g=="SHIELD" && use)) {
             auto shield=request(s,"use_item");
             shield.group="SHIELD";
@@ -140,10 +174,13 @@ struct ItemDriver {
             sustain("crossbow",s.charged || phase=="charge_idle"?"charge_idle":"charge");
         } else if (g=="SPEAR" && use) {
             sustain("spear","charge");
-        } else if (g=="MACE" && s.attack && std::max(st.descent,s.fallDistance)>=maceSmash) {
-            trigger("slam");
-        } else if (g=="MACE" && !s.grounded && st.descent>=maceHeight &&
-                   (!actions.current() || !actions.current()->id.starts_with("mace_slam"))) {
+        } else if (g=="MACE" && s.attack && !s.mining) {
+            primary(b,s);
+        } else if (g=="MACE" && !s.grounded && s.dive.vertical<0. &&
+                   (s.projectedFall>maceHeight || actions.family()=="MACE/charge/") &&
+                   actions.family()!="MACE/slam/" && actions.family()!="MACE/attack/") {
+            // Projected landing distance starts the windup. Only distance
+            // already fallen at the attack can trigger the smash.
             sustain("charge");
         } else if (g=="SPYGLASS" && use) {
             if (freeHead) {
@@ -167,9 +204,7 @@ struct ItemDriver {
         } else if (s.mining) {
             sustain("mining");
         } else if (s.attack) {
-            auto hit=request(s,"attack");
-            hit.variant=variant;
-            if (begin(b,hit)) ++variant;
+            primary(b,s);
         } else if (use && !wasUse && !g.empty() && !defines(group(b,s),"use")) {
             trigger("interact");
         }
@@ -390,6 +425,7 @@ public:
             gap.emote.clear();
             gap.attack=gap.hurt=gap.brokenShield=false;
             gap.instant={};
+            gap.attackStart.reset();
             for (std::int64_t i=1;i<delta;++i) { ++gap.tick; tick(b,gap); }
         }
         if (!source || delta>0) tick(b,s,source && delta==1?lastDraw:-1.f);

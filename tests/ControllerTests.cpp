@@ -837,7 +837,51 @@ int main() {
     step(17); CHECK(st.item.empty());
     start("SPEAR"); s.usingItem=true; step(21); CHECK(st.item=="spear");
     s.usingItem=false; step(); CHECK(st.item=="spear_lunge_var_1");
+    {
+        // LocomotionController.AttackCombo and ItemSequenceController.attack
+        // have distinct inclusive timeouts. Test expiry and rejected input.
+        Controller combat;
+        Sample q;
+        auto advance=[&](int ticks=1) {
+            while(ticks-->0) { ++q.tick;combat.pose(bundle,q,1.f); }
+            return combat.state().item;
+        };
+        auto equip=[&](std::string group) {
+            combat.reset();q={};q.group=group;advance();
+        };
+        for (auto w:{20,30}) {
+            auto group=w==20?"SWORD":"MACE";
+            auto prefix=std::string(w==20?"sword":"mace");
+            for (auto gap:{w,w+1}) {
+                equip(group);
+                q.attack=true;CHECK(advance()==prefix+"_attack_1_right");
+                q.attack=false;advance(gap-1);
+                q.attack=true;CHECK(advance()==prefix+(gap==w?"_attack_2_right":"_attack_1_right"));
+            }
+        }
+        for (auto const& [group,expected]:std::array<std::pair<char const*,char const*>,3>{{
+             {"FLINT","flint_use_right"},{"SHEARS","shears_use_right"},{"THROWABLE","throw_throwable_right"}}}) {
+            equip(group);q.attack=true;CHECK(advance()==expected);
+        }
+        equip("MACE");q.grounded=false;q.vertical=q.dive.vertical=-.4;q.projectedFall=3.;
+        CHECK(advance().empty());
+        q.projectedFall=3.01;CHECK(advance()=="mace_charge_right");
+        q.projectedFall=.4;CHECK(advance()=="mace_charge_right");
+        q.attack=true;q.fallDistance=1.5;CHECK(advance()=="mace_attack_1_right");
+        q.attack=false;q.projectedFall=12.;CHECK(advance()=="mace_attack_1_right");
+        equip("MACE");q.grounded=false;q.projectedFall=10.;q.vertical=q.dive.vertical=.15;
+        CHECK(advance().empty());
+        q.attack=true;q.vertical=q.dive.vertical=-.1;q.fallDistance=.1;
+        CHECK(advance()=="mace_attack_1_right");
+        equip("MACE");q.attack=true;q.fallDistance=3.;
+        CHECK(advance()=="mace_attack_1_right");
+        equip("MACE");q.attack=true;q.attackStart=Sample::Strike{false,1.51};
+        CHECK(advance()=="mace_slam_right");
+        equip("MACE");q.grounded=false;q.fallDistance=4.;q.attack=true;q.attackStart=Sample::Strike{true,4.};
+        CHECK(advance()=="mace_attack_1_right");
+    }
     start("MACE"); s.occupied=true; s.grounded=false; s.fallDistance=3.1;
+    s.dive.vertical=s.vertical=-.4;s.projectedFall=4.;
     step(20); CHECK(st.item=="mace_charge_alt_right");
     s.attack=true; step(); CHECK(st.item=="mace_slam_alt_right");
     start("SHIELD"); s.shield=true; step(26); CHECK(st.item=="shield_blocking_right");

@@ -3,6 +3,7 @@
 #include "MovesDive.h"
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 namespace punchy_moves {
 // Raw world samples for the local actor, never retained by the draw thread.
@@ -62,6 +63,9 @@ struct Sample {
     bool grounded{true}, sprint{}, crouch{}, swimming{}, underwater{}, climbing{}, crawling{}, flying{}, gliding{};
     bool attack{}, mining{}, usingItem{}, hurt{}, shield{}, charged{}, left{}, occupied{}, foreign{};
     std::string group, item, emote, phase;
+    // A hit can be accepted on the last airborne tick and sampled after landing.
+    struct Strike { bool grounded{}; double fall{}; };
+    std::optional<Strike> attackStart;
     // Optional host signals. Pitch is in degrees, positive down.
     double projectedFall{}, pitch{}, useSpeed{.2}, directionMagnitude{};
     std::string riding;

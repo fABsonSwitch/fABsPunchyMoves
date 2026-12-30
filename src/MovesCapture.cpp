@@ -223,6 +223,7 @@ struct Swing {
     Identity who;
     int tick{},slot{},item{};
     bool mine{};
+    Sample::Strike start{};
 };
 struct Track {
     Identity who;
@@ -253,7 +254,8 @@ void observe(LocalPlayer& player,ActorSwingSource source,HandSlot hand,bool acce
     if (source!=ActorSwingSource::Attack && source!=ActorSwingSource::Mine) return;
     if (player.getItemUseDuration()>0 || player.isBlocking() || player.isSpectator()) return;
     Swing swing{identity(player),int(player.mTickCount),player.getSelectedItemSlot(),
-                token(player.getCarriedItem()),source==ActorSwingSource::Mine};
+                token(player.getCarriedItem()),source==ActorSwingSource::Mine,
+                {player.isOnGround(),std::max(0.,double(player.getFallDistance()))}};
     std::lock_guard guard(lock);
     tracks[i].pending=swing;
 }
@@ -458,6 +460,7 @@ Sample capture(LocalPlayer& p,Bundle const& bundle) {
     bool fresh=!muted && swing.who==who && swing.slot==slot && swing.item==id && age>=0 && age<=1;
     s.mining=!muted && (breaking || (fresh && swing.mine));
     s.attack=fresh && !s.mining;
+    if (s.attack) s.attackStart=swing.start;
     if (prev.who!=who || s.tick!=prev.tick)
         events::inbox.take(s,index,who.level,slot,main.isNull()?std::string_view{}:main.getTypeName(),
             main.isNull()?-1:main.getAuxValue(),off.isNull()?std::string_view{}:off.getTypeName(),

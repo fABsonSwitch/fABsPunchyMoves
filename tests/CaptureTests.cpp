@@ -318,7 +318,11 @@ int main(){
     }
     p.simAccepted=false;press();assert(!next().attack);p.simAccepted=true;
     press(ActorSwingSource::Attack,HandSlot::Offhand);assert(!next().attack);
-    press();assert(next().attack);assert(!next().attack);
+    p.ground=false;p.fall=2.5f;
+    press();p.ground=true;p.fall=0.f;
+    move=next();assert(move.attack && move.attackStart && !move.attackStart->grounded &&
+                       move.attackStart->fall==2.5 && move.grounded && move.fallDistance==0.);
+    move=next();assert(!move.attack && !move.attackStart);
     press(ActorSwingSource::Mine);move=next();assert(!move.attack&&move.mining);
     p.mDestroyingBlock=true;press();move=next();assert(move.mining&&!move.attack);p.mDestroyingBlock=false;
     p.usingTicks=3;p.active=p.primary;press();assert(!next().attack);p.usingTicks=0;
