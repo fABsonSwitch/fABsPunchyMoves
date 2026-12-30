@@ -224,6 +224,47 @@ int main() {
         CHECK(invalid && invalid==advance(wrong,1099,2) && wrong.actors.at(53).control.state().item.empty());
     }
 
+    {
+        // Same-tick equipment catch-up must refresh both sockets once and
+        // restore the matching channel without advancing on later frames.
+        auto source=std::make_shared<Bundle const>(bundle);
+        auto event=[](std::uint64_t,std::uint64_t,int,char const* main) noexcept {
+            return std::string_view(main)=="epicfight:iron_greatsword"?host::Poses::Cue{1,1207}:host::Poses::Cue{};
+        };
+        int captured=0;
+        host::SeenPlayers view;
+        auto restore=[&](int native,int main,int off) {
+            host::Poses::Timeline time{1211,3,.5f,true,false,nullptr,event};
+            view.advance(source,[&](auto collect) {
+                collect(51,517,0,native,[&](ReplicatedMotion& history) {
+                    ++captured;
+                    Sample s;
+                    s.tick=time.tick;s.actor=51;
+                    s.equipment.main=main;
+                    s.equipment.off=off;
+                    if (main==866) { s.item="epicfight:iron_greatsword";s.group="SWORD"; }
+                    history.held=s.item;
+                    return s;
+                },std::array{main,off});
+            },time);
+            return view.find({0,51,native,0,.5f,517});
+        };
+        auto empty=restore(1,-1,-1);
+        CHECK(empty && empty->main==-1 && captured==1);
+        auto blade=restore(2,866,-1);
+        CHECK(blade && blade->main==866 && blade!=empty && captured==2);
+        CHECK(view.actors.at(51).control.state().item=="sword_attack_1_right");
+        CHECK(blade==restore(3,866,-1) && captured==2);
+        auto both=restore(4,866,432);
+        CHECK(both && both!=blade && both->off==432 && captured==3);
+        CHECK(view.actors.at(51).control.state().item=="sword_attack_1_right");
+        CHECK(both==restore(5,866,432) && captured==3);
+        auto cleared=restore(6,-1,-1);
+        CHECK(cleared && cleared!=both && cleared->main==-1 && cleared->off==-1 && captured==4);
+        CHECK(view.actors.at(51).control.state().item.empty());
+    }
+
+
     // Fluid & Foolish dry crawl, Java 26.4 outer renderer included.
         // The authored 85-degree pitch is relative to its first key.
         using namespace movement;

@@ -376,6 +376,10 @@ void measureSurface(Avatar& p,Sample& s,Bundle const& bundle) {
 }
 } // namespace
 
+std::array<int,2> replicatedHands(::Player& p) {
+    return {token(p.getCarriedItem()),token(p.getOffhandSlot())};
+}
+
 Sample captureReplicated(::Player& p,Bundle const& bundle,ReplicatedMotion& prev,int timelineTick,bool epic) {
     Sample s;
     if (!p.hasRuntimeID() || !p.mLevel || !p.isAlive() || p.isLocalPlayer()) return s;

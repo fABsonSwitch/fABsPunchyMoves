@@ -178,7 +178,8 @@ struct SeenPlayers {
         last=time;
         auto old=visible.load();
         std::shared_ptr<List> next;
-        enumerate([&](std::uint64_t actor,std::uintptr_t identity,int dimension,int tick,auto observe) {
+        enumerate([&](std::uint64_t actor,std::uintptr_t identity,int dimension,int tick,auto observe,
+                      std::optional<std::array<int,2>> hands={}) {
             if (!actor || !identity || (next && next->contains(actor))) return;
             if (!next) next=std::make_shared<List>();
             auto found=actors.find(actor);
@@ -197,15 +198,18 @@ struct SeenPlayers {
             auto animationTick=time.active()?time.tick:tick;
             key.actor=actor;key.dimension=dimension;key.tick=animationTick;
             if (before && before->tick==animationTick && !entry.control.advances(*source,key)) {
-                // A channel can arrive after the pose on a paused seek.
-                // Reconstruct once when a new matching packet becomes visible.
-                auto late=time.action(actor,entry.motion.held);
-                if (!late.kind || late==entry.received) {
+                // Playback can restore stock equipment after the first pose
+                // at a frozen tick. A wrong item invalidates both body and
+                // socket receipts, even if no action channel was recorded.
+                bool swapped=hands && (before->main!=(*hands)[0] || before->off!=(*hands)[1]);
+                auto late=swapped?Poses::Cue{}:time.action(actor,entry.motion.held);
+                if (!swapped && (!late.kind || late==entry.received)) {
                     (*next)[actor]={identity,before,tick,time};
                     return;
                 }
                 entry.control.reset();
                 entry.motion={};
+                entry.cue=entry.received={};
             }
             auto s=observe(entry.motion);
             if (s.actor!=actor || s.tick!=animationTick || s.dimension!=dimension || s.spectator) return;
@@ -551,6 +555,8 @@ void advance(LocalPlayer& player) {
         int dimension=int(player.getDimensionId());
         try {
             auto timeline=playbackTimeline();
+            bool sameTick=timeline.active() && timeline.tick==peers[slot].last.tick &&
+                          timeline.generation==peers[slot].last.generation;
             peers[slot].advance(pack,[&](auto collect) {
                 scene.forEachPlayer([&](::Player& actor) {
                     if (&actor!=&player && !actor.isLocalPlayer() && actor.hasRuntimeID() &&
@@ -563,7 +569,7 @@ void advance(LocalPlayer& player) {
                                 [&](ReplicatedMotion& previous) {
                                     return captureReplicated(actor,*pack,previous,timeline.tick,
                                                              mode==ModeSignal::Build || mode==ModeSignal::Combat);
-                                });
+                                },sameTick?std::optional(replicatedHands(actor)):std::nullopt);
                     }
                     return true;
                 });
