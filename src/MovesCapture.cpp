@@ -374,13 +374,7 @@ Sample captureReplicated(::Player& p,Bundle const& bundle,ReplicatedMotion& prev
     auto center=bounds.center();
     double x=center.x,y=bounds.min.y,z=center.z;
     if (prev.ready && std::int64_t(s.tick)-prev.tick==1) {
-        auto yaw=s.yaw*(std::numbers::pi/180.);
-        auto dx=x-prev.x,dy=y-prev.y,dz=z-prev.z;
-        if (std::hypot(dx,dz)<=8. && std::abs(dy)<=8. && std::isfinite(yaw)) {
-            s.forward=std::cos(yaw)*dz-std::sin(yaw)*dx;
-            s.right=-std::cos(yaw)*dx-std::sin(yaw)*dz;
-            s.vertical=dy;
-        }
+        s.trackRemote(x-prev.x,y-prev.y,z-prev.z);
         s.hurt=hurt>prev.hurt || (blocked && !prev.blocked);
         s.hurtBackward=std::cos(double(p.mHurtDir)*(std::numbers::pi/180.))>=0.;
         if (prev.held==s.item && s.group=="FISHING_ROD" && prev.fishing!=s.fishing)

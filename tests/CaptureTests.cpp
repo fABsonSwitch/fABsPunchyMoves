@@ -211,8 +211,11 @@ int main(){
         other.mTickCount=3;
         other.mSwingTime=2;
         other.swim=other.immersed=true;
+        other.floorY+=.12f;
         auto stroke=captureReplicated(other,pack,memory);
         assert(stroke.swimming && stroke.underwater && !stroke.attack && !stroke.hasAxes);
+        assert(stroke.replicated && std::abs(stroke.vertical-.12)<1.e-6 &&
+               !stroke.dive.jump && !stroke.dive.sneak);
         other.mTickCount=1;
         other.mSwingTime=1;
         auto seek=captureReplicated(other,pack,memory);

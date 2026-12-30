@@ -797,7 +797,10 @@ struct Swim {
     }
     double weight() const { return smoother(blend); }
     void tick(Rules const& r,Sample const& s,double horizontal,double speed,bool active,bool fromDive,bool below) {
-        int vertical=int(s.dive.jump)-int(s.dive.sneak);
+        // The remote branch of swimIntent uses signed vertical motion,
+        // not the observer's input. A drift below 0.025 does not pitch.
+        int vertical=s.replicated ? (s.vertical>=.025f?1:s.vertical<=-.025f?-1:0) :
+                                  int(s.dive.jump)-int(s.dive.sneak);
         auto surface=r.clip("swimming","surface"), submerged=r.clip("swimming","underwater");
         auto upright=r.clip("swimming","vertical");
         bool upDown=vertical && upright;
@@ -819,12 +822,14 @@ struct Swim {
         pitch=approach(pitch,active?-vertical*std::max(0.,r.number("swimming","vertical_tilt_degrees",30.8)):0.,5.);
         if (!active && before<=1.e-4) { *this={};return; }
         double movement=s.hasAxes?std::min(1.,std::abs(s.inputForward)+std::abs(s.inputRight)):s.directionMagnitude;
+        if (s.replicated) movement=std::min(1.f,float(horizontal)/.1f);
         double rate=0.;
         if (upDown) rate=std::clamp(speed/.2,.45,1.);
         else if (movement>.01 || horizontal>.015) {
             rate=std::clamp(std::max(horizontal,movement*.09)/.2,.45,1.);
             if (s.sprint || s.flightSprint) rate*=std::clamp(r.number("swimming","sprint_playback_multiplier",1.25),1.,1.25);
-            if ((s.hasAxes?s.inputForward:s.forward)<-.01) rate=-rate;
+            bool reverse=s.replicated?s.forward<=-.01:(s.hasAxes?s.inputForward:s.forward)<-.01;
+            if (reverse) rate=-rate;
         }
         playback=std::lerp(playback,rate*std::max(0.,r.number("swimming","timer_scale",1.)),.35);
         time+=dt*playback;

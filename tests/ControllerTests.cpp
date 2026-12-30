@@ -495,6 +495,39 @@ int main() {
         CHECK(std::abs(layer.time-.13)<1.e-6 && layer.playback==1.f);
     }
 
+    {
+        movement::Rules rules(bundle);
+        auto swim=[&](Sample const& stroke) {
+            movement::Swim layer;
+            auto speed=std::hypot(stroke.forward,stroke.right);
+            layer.tick(rules,stroke,speed,std::hypot(speed,stroke.vertical),true,false,true);
+            return layer;
+        };
+        Sample peer;
+        peer.trackRemote(0.,.025,0.);
+        CHECK(swim(peer).clip->id=="swimming_underwater" && swim(peer).pitch==0.);
+        peer.trackRemote(0.,.025f,0.);
+        CHECK(swim(peer).clip->id=="swimming_vertical" && swim(peer).pitch<0.);
+        peer.trackRemote(0.,-.13,0.);
+        CHECK(swim(peer).clip->id=="swimming_vertical" && swim(peer).pitch>0.);
+        peer.trackRemote(0.,0.,-.01);
+        CHECK(std::abs(swim(peer).playback+.1575)<1.e-6);
+        peer.trackRemote(0.,0.,.0011);
+        CHECK(std::abs(swim(peer).playback-.1575)<1.e-6);
+        peer.trackRemote(6.,4.,5.);
+        CHECK(peer.vertical==0. && peer.forward==0. && peer.right==0. && swim(peer).playback==0.);
+        peer.trackRemote(0.,0.,8.);
+        CHECK(peer.forward==8.);
+        peer.trackRemote(std::numeric_limits<double>::infinity(),0.,1.);
+        CHECK(peer.forward==0.);
+        // A local swimmer descending without a keypress must not enter a vertical stroke.
+        Sample local;
+        local.hasAxes=true;
+        local.vertical=-.2;
+        CHECK(swim(local).clip->id=="swimming_underwater" && swim(local).pitch==0.);
+        local.dive.jump=true;
+        CHECK(swim(local).clip->id=="swimming_vertical" && swim(local).pitch<0.);
+    }
     // SwimLayer plus ClipPoseBlend on the three Fluid & Foolish strokes.
     // Interrupt the submerge transition with two changes of direction.
     {

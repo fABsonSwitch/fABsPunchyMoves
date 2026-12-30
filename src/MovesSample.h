@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <cmath>
+#include <numbers>
 
 namespace punchy_moves {
 // Raw world samples for the local actor, never retained by the draw thread.
@@ -90,5 +92,19 @@ struct Sample {
     bool hasAxes{},flightSprint{};
     std::uint64_t vehicleActor{};
     float vehicleHorizontal{},vehicleVertical{},vehicleYaw{};
+
+    // Other avatars don't send local jump, crouch or movement axes. Use
+    // the same displacement cutoff as ClientPlayerMotion, including seeks.
+    bool replicated{};
+    void trackRemote(double dx,double dy,double dz) noexcept {
+        replicated=true;
+        forward=right=vertical=0.;
+        if (!(dx*dx+dy*dy+dz*dz<=64.) || !std::isfinite(yaw)) return;
+        auto radians=yaw*(std::numbers::pi/180.);
+        auto sine=std::sin(radians),cosine=std::cos(radians);
+        forward=cosine*dz-sine*dx;
+        right=-cosine*dx-sine*dz;
+        vertical=dy;
+    }
 };
 } // namespace punchy_moves
