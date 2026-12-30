@@ -428,7 +428,7 @@ int main() {
             stroke.dive.sneak=i==28 || i==37 || (i>44 && i<49);
             stroke.vertical=stroke.dive.jump?.13:stroke.dive.sneak?-.13:0.;
             layer.tick(rules,stroke,std::abs(stroke.forward),std::hypot(stroke.forward,stroke.vertical),
-                       i!=51 && i!=52,false);
+                       i!=51 && i!=52,false,stroke.underwater);
             if (i==0) CHECK(std::abs(layer.weight()-.103515625)<1.e-6 && std::abs(layer.time-.01203125)<1.e-6);
             if (i==12) CHECK(arm({-34.258686,55.905483,4.227725}));
             if (i==29) CHECK(arm({-59.092823,78.639267,1.579468}));
@@ -436,14 +436,14 @@ int main() {
             if (i==52) CHECK(layer.weight()==.5);
         }
         CHECK(std::abs(layer.weight()-.896484375)<1.e-6 && std::abs(layer.time-.170768499)<1.e-6);
-        for (int i=0;i<5;++i) layer.tick(rules,stroke,0.,0.,false,false);
+        for (int i=0;i<5;++i) layer.tick(rules,stroke,0.,0.,false,false,stroke.underwater);
         CHECK(!layer.clip && !layer.count);
-        layer.tick(rules,stroke,0.,0.,true,true);
+        layer.tick(rules,stroke,0.,0.,true,true,stroke.underwater);
         CHECK(std::abs(layer.weight()-.005087771)<1.e-6);
         for (int i=0;i<120;++i) {
             stroke.dive.jump=i%3==0;
             stroke.underwater=i%3==1;
-            layer.tick(rules,stroke,.2,.2,true,false);
+            layer.tick(rules,stroke,.2,.2,true,false,stroke.underwater);
             CHECK(layer.count<=3 && layer.stroke().authored.any());
         }
     }
@@ -513,6 +513,52 @@ int main() {
         for (int i=0;i<10;++i) draw();
         CHECK(state.locomotion=="crawling_leftward" && std::abs(d.ground.crawlPhase-.175)<1.e-6);
         raw.crawling=false;raw.inputRight=0.;raw.directionMagnitude=0.;
+        {
+            Waterline line{4.52,.4};
+            int calls=0;
+            auto loaded=[&](int,int,int) { ++calls;return true; };
+            line.measure(.2,.8,.2,.8,1.35,loaded,[](int,int y,int){return y<=4?8./9.:0.;});
+            CHECK(calls==1 && std::abs(line.level-4.-8./9.)<1.e-6);
+            line.level=Waterline::missing;
+            line.measure(.75,1.35,.2,.8,1.35,loaded,[](int x,int y,int){return x==0?-1.:y<=6?.875:0.;});
+            CHECK(calls==3 && line.level==6.875);
+            line.level=Waterline::missing;
+            line.measure(.75,1.35,.2,.8,1.35,[](int,int,int){return false;},[](int,int,int){return 1.;});
+            CHECK(!std::isfinite(line.level));
+            line.measure(.2,.8,.2,.8,1.35,loaded,[](int,int y,int){return y==4?-1.:.875;});
+            CHECK(!std::isfinite(line.level));
+            movement::SwimHeight h;
+            Sample swimmer;
+            swimmer.line={3.,.4,3.38};
+            for (int i=0;i<4;++i) h.tick(rules,swimmer,true);
+            CHECK(!h.below && h.frame.after.amount==1.);
+            auto initial=h.frame;
+            swimmer.line.level=3.53;
+            h.tick(rules,swimmer,true);
+            CHECK(h.below);
+            swimmer.line.level=3.39;
+            h.tick(rules,swimmer,true);
+            CHECK(h.below);
+            swimmer.line.level=3.3;
+            h.tick(rules,swimmer,true);
+            CHECK(!h.below);
+            swimmer.underwater=true;
+            for (int i=0;i<4;++i) h.tick(rules,swimmer,true);
+            CHECK(h.below && std::abs(h.frame.offset(1.)+h.frame.reference-.2)<1.e-6);
+            CHECK(std::abs(initial.offset(1.)+initial.reference-.26)<1.e-6);
+            Pose body;
+            initial.apply(body,1.);
+            CHECK(!body.authored.any());
+            body.set(0,{.1,2.,-.2});
+            initial.apply(body,1.);
+            CHECK(std::abs(body.value[0][1]-2.-initial.offset(1.)*16./.9375)<1.e-6);
+            for (int i=0;i<4;++i) h.tick(rules,swimmer,false);
+            CHECK(h.frame.offset(1.)==0.);
+            swimmer.line.feet=18.;
+            h.tick(rules,swimmer,false);
+            CHECK(h.frame.offset(0.)==0.);
+        }
+
         raw.swimming=raw.dive.inWater=true;raw.grounded=false;
         draw();draw();
         CHECK(state.swimTime==0.);

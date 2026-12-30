@@ -135,7 +135,7 @@ public:
     Ride* rider{};
     BlockSource world;
     Vec3 velocity{0,-.62f,0};
-    float floorY=10.f;
+    float floorY=10.f,mScale=1.f;
     Vec3 getEyePos()const {return {0,floorY+1.62f,0};}
     auto& getDimension(){return world;}
     bool shallow{};
@@ -207,6 +207,14 @@ int main(){
     p.angle.y=90;p.pos.x-=.3f;p.pos.z+=.2f;
     move=next();assert(move.bodyYaw==90.f && !move.flightSprint && std::abs(move.forward-.3)<1.e-5&&std::abs(move.right+.2)<1.e-5);
     p.pos.x+=16;assert(next().forward==0);
+    p.ground=false;p.swim=p.immersed=true;p.floorY=2.8f;p.mScale=.8f;
+    auto atDepth=next();
+    assert(atDepth.swimming && !atDepth.wading && std::abs(atDepth.line.feet-2.8)<1.e-6 &&
+           std::abs(atDepth.line.eye-1.62)<1.e-6 && std::abs(atDepth.line.scale-.8)<1.e-6 &&
+           std::abs(atDepth.line.level-3.-8./9.)<1.e-6);
+    p.world.loaded=false;
+    assert(!std::isfinite(next().line.level));
+    p.world.loaded=true;p.swim=p.immersed=false;p.ground=true;p.floorY=10.f;p.mScale=1.f;
     p.ground=false;p.fly=true;p.sprint=true;p.swim=p.climb=p.crawl=p.immersed=true;p.glide=true;p.fall=4.5f;p.angle.x=37;
     move=next();assert(!move.grounded&&move.gliding&&!move.flying&&move.sprint&&move.swimming&&!move.crawling&&!move.climbing&&move.underwater&&move.fallDistance==4.5&&move.pitch==37.);
     p.fly=p.swim=p.immersed=p.glide=p.climb=p.crawl=p.sprint=false;p.ground=true;

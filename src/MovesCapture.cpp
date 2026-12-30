@@ -33,7 +33,29 @@ using Animation = SharedTypes::Legacy::UseAnimation;
 // Check the player's occupied cells, then the shorter airborne grace probe.
 // Read only loaded columns and require a single supported layer of water.
 void waterSurface(::LocalPlayer& player,Sample& s,double grace) {
-    if ((s.grounded && !s.dive.inWater) || s.spectator || s.underwater || s.swimming ||
+    auto& line=s.line;
+    line.feet=player.getAABB().min.y;
+    line.eye=double(player.getEyePos().y)-line.feet;
+    line.scale=float(player.mScale);
+    if (s.swimming) {
+        if (s.spectator || s.climbing || s.flying || s.gliding || s.crawling || !s.riding.empty()) return;
+        auto const& bounds=player.getAABB();
+        auto& region=player.getDimension().getBlockSourceFromMainChunkSource();
+        using Material=SharedTypes::v1_26_20::MaterialType;
+        line.measure(bounds.min.x,bounds.max.x,bounds.min.z,bounds.max.z,grace,
+            [&](int x,int y,int z) { return region.hasChunksAt({x,y,z},0,false); },
+            [&](int x,int y,int z) {
+                if (y<region.getMinHeight() || y>=region.getMaxHeight()) return -1.;
+                ::BlockPos cell{x,y,z};
+                auto const& block=region.getBlock(cell);
+                auto const& fluid=block.getMaterial().mLiquid?block:region.getLiquidBlock(cell);
+                if (fluid.getMaterial().mType==Material::Water) return (8.-(fluid.getData()&7u))/9.;
+                return block.getMaterial().mType==Material::Air?0.:-1.;
+            });
+        return;
+    }
+
+    if ((s.grounded && !s.dive.inWater) || s.spectator || s.underwater ||
         s.climbing || s.flying || s.gliding || s.crawling || !s.riding.empty()) return;
     auto box=player.getAABB();
     double x0=box.min.x,x1=box.max.x,z0=box.min.z,z1=box.max.z,y=box.min.y,eye=player.getEyePos().y;

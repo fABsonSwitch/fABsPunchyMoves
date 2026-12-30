@@ -358,6 +358,7 @@ public:
     }
     movement::LeanFrame leanFrame() const noexcept { return lean.frame; }
     movement::RideFrame rideFrame() const noexcept { return driver.passenger.frame; }
+    movement::SwimHeightFrame swimFrame() const noexcept { return driver.water.frame; }
     movement::CartGrip cartFrame() const noexcept { return driver.cart; }
     bool emotePlaying() const noexcept { return items.greetings.emotePlaying(); }
     ControllerState const& state() const noexcept { return status; }

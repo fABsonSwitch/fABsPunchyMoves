@@ -665,6 +665,106 @@ struct Glide {
     }
 };
 
+// Apply the waterline translation at render time, after the stroke and
+// transition blends. Height is measured in world blocks until this step.
+struct SwimHeightFrame {
+    struct State {
+        double feet{},eye{},surface{Waterline::missing},amount{},edge{};
+    } before,after;
+    double reference{},scale{1.},depth{.12};
+    double offset(double partial) const {
+        auto t=std::clamp(partial,0.,1.);
+        auto blend=[&](double a,double b) {
+            auto w=std::lerp(a,b,t);
+            return w*w*(3.-2.*w);
+        };
+        double weight=blend(before.amount,after.amount);
+        if (!weight || !(scale>1.e-5)) return 0.;
+        auto target=std::lerp(before.eye,after.eye,t)-.2*scale;
+        if (std::isfinite(before.surface) && std::isfinite(after.surface)) {
+            auto contact=std::lerp(before.surface,after.surface,t)-std::lerp(before.feet,after.feet,t)-depth*scale;
+            target=std::lerp(target,contact,blend(before.edge,after.edge));
+        }
+        return (target-reference*scale)*weight;
+    }
+    void apply(Pose& pose,double partial) const {
+        if (!(scale>1.e-5) || !pose.authored.any()) return;
+        double pixels=offset(partial)*16./(.9375*scale);
+        if (!(std::abs(pixels)>1.e-6 && std::abs(pixels)<=64.)) return;
+        auto v=pose.get(Bone::Root,Component::Position);
+        v[1]+=pixels;
+        pose.set(slot(Bone::Root,Component::Position),v);
+    }
+};
+struct SwimHeight {
+    SwimHeightFrame frame;
+    bool initialized{},calibrated{},below{};
+
+    // The controller and this scalar cache reset together on bundle swap.
+    static double center(Clip const& clip) {
+        double sum{};
+        for (int i=0;i<64;++i) {
+            auto pose=sample(clip,length(clip)*i/64.);
+            Vector point{0.,.375,0.};
+            for (auto bone:{Bone::Body,Bone::Root}) {
+                auto const& scale=pose.get(bone,Component::Scale);
+                auto const& shift=pose.get(bone,Component::Position);
+                for (size_t j=0;j<3;++j) point[j]*=scale[j];
+                point=rotation::transform(rotation::quat(pose.get(bone,Component::Rotation)),point);
+                for (size_t j=0;j<3;++j) point[j]+=shift[j]*(j==1?-1.:1.)/16.;
+            }
+            sum+=(1.501-point[1])*.9375;
+        }
+        return sum/64.;
+    }
+    void tick(Rules const& rules,Sample const& s,bool stroke) {
+        auto const& line=s.line;
+        if (!(std::isfinite(line.feet) && std::abs(line.eye)<=8. && line.scale>1.e-5 && line.scale<=16.)) {
+            *this={};
+            below=stroke && s.underwater;
+            return;
+        }
+        auto& from=frame.before;
+        auto& to=frame.after;
+        if (initialized && std::abs(to.feet-line.feet)>4.) {
+            initialized=below=false;
+            to={};
+        }
+        if (!initialized) {
+            to.feet=line.feet;
+            to.eye=line.eye;
+            initialized=true;
+        }
+        from=to;
+        to.feet=line.feet;
+        frame.scale=line.scale;
+        to.eye=approach(to.eye,line.eye,10.);
+        // Hysteresis around the eyes prevents an alternating surface clip.
+        auto over=line.level-line.feet-line.eye;
+        below=stroke && (s.underwater || over>=.1 || (over>-.05 && below));
+        if (stroke && !calibrated) {
+            auto ref=rules.clip("swimming","surface");
+            if (!ref) ref=rules.clip("swimming","underwater");
+            if (!ref) ref=rules.clip("swimming","vertical");
+            if (ref) {
+                frame.reference=center(*ref);
+                calibrated=true;
+            }
+        }
+        auto ramp=[](double v,bool active) { return std::clamp(v+(active?.25:-.25),0.,1.); };
+        to.amount=ramp(to.amount,stroke && calibrated);
+        if (!stroke) return;
+        to.edge=ramp(to.edge,!below);
+        frame.depth=std::max(0.,rules.number("swimming","surface_body_depth",.12));
+        if (std::isfinite(line.level)) {
+            if (!std::isfinite(from.surface) || std::abs(from.surface-line.level)>4.)
+                from.surface=line.level;
+            to.surface=approach(from.surface,line.level,10.);
+        }
+    }
+};
+
+
 // SwimLayer uses the signed control direction for clip choice and measured
 // velocity for playback. Keep a normalized cycle across unequal clip lengths.
 struct Swim {
@@ -686,12 +786,12 @@ struct Swim {
         return 1./std::clamp(value>0. && std::isfinite(value)?value:seconds,.05,5.);
     }
     double weight() const { return smoother(blend); }
-    void tick(Rules const& r,Sample const& s,double horizontal,double speed,bool active,bool fromDive) {
+    void tick(Rules const& r,Sample const& s,double horizontal,double speed,bool active,bool fromDive,bool below) {
         int vertical=int(s.dive.jump)-int(s.dive.sneak);
         auto surface=r.clip("swimming","surface"), submerged=r.clip("swimming","underwater");
         auto upright=r.clip("swimming","vertical");
         bool upDown=vertical && upright;
-        auto next=upDown?upright:(s.underwater && submerged?submerged:surface);
+        auto next=upDown?upright:(below && submerged?submerged:surface);
         if (!next) next=submerged?submerged:upright;
         active=active && next;
         if (active && next!=clip) {
@@ -941,6 +1041,7 @@ struct MotionDriver {
     Glide glide;
     CreativeFlight creative;
     Swim swim;
+    SwimHeight water;
     Climb climb;
     double passengerMoving{};
     Passenger passenger;
@@ -998,11 +1099,12 @@ struct MotionDriver {
         bool input=s.hasAxes?std::abs(s.inputForward)+std::abs(s.inputRight)>=.01:inMotion;
         landingMotion=approach(landingMotion,input && (mode==Mode::Ground || mode==Mode::Air)?1.:0.,5.);
         bool stroke=mode==Mode::Swim && entry.variant==dive::Variant::None;
+        water.tick(r,s,stroke);
         if (stroke || swim.clip) {
             if (mode==Mode::Sit || mode==Mode::Ride || mode==Mode::NativeSeat ||
                 mode==Mode::Climb || mode==Mode::Fly || mode==Mode::Glide || mode==Mode::Crawl)
                 swim={};
-            else swim.tick(r,s,horizontal,speed,stroke,stroke && prior!=dive::Variant::None && entry.swimming);
+            else swim.tick(r,s,horizontal,speed,stroke,stroke && prior!=dive::Variant::None && entry.swimming,water.below);
         }
         glide.tick(r,s,mode==Mode::Glide,horizontal);
         creative.tick(s,mode==Mode::Fly);
