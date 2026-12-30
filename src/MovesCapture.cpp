@@ -401,7 +401,16 @@ Sample captureReplicated(::Player& p,Bundle const& bundle,ReplicatedMotion& prev
     auto const& bounds=p.getAABB();
     auto center=bounds.center();
     double x=center.x,y=bounds.min.y,z=center.z;
-    if (prev.ready && std::int64_t(s.tick)-prev.tick==1) {
+    auto elapsed=std::int64_t(s.tick)-prev.tick;
+    if (prev.ready && timelineTick>=0 && elapsed>1 && elapsed<=4) {
+        // The Playback clock can advance several ticks between captures.
+        // Reject teleports before averaging, and infer no missed action edges.
+        s.trackRemote(x-prev.x,y-prev.y,z-prev.z);
+        s.forward/=double(elapsed);
+        s.right/=double(elapsed);
+        s.vertical/=double(elapsed);
+    }
+    if (prev.ready && elapsed==1) {
         s.trackRemote(x-prev.x,y-prev.y,z-prev.z);
         s.hurt=hurt>prev.hurt || (blocked && !prev.blocked);
         s.hurtBackward=std::cos(double(p.mHurtDir)*(std::numbers::pi/180.))>=0.;

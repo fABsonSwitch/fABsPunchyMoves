@@ -142,7 +142,8 @@ public:
     bool isInWater()const{return immersed || shallow;}
     BlockPos getBlockPosCurrentlyStandingOn(LocalPlayer*)const{return {0,1,0};}
     Vec3 getPosDelta()const{return velocity;}
-    AABB getAABB()const{return {{-.3f,floorY,-.3f},{.3f,floorY+1.8f,.3f}};}
+    float boxZ{};
+    AABB getAABB()const{return {{-.3f,floorY,boxZ-.3f},{.3f,floorY+1.8f,boxZ+.3f}};}
     bool hasRuntimeID()const{return id.rawID!=0;}
     auto getRuntimeID()const{return id;}
     auto getClientSubId()const{return slot;}
@@ -277,6 +278,27 @@ int main(){
         assert(!captureReplicated(other,pack,memory).actor);
     }
 
+    {
+        ::Player actor;
+        ReplicatedMotion memory;
+        actor.swim=actor.immersed=true;
+        for (int delta:{1,2,3,4,5,-1}) {
+            actor.boxZ=0.f;actor.floorY=2.f;actor.mSwingTime=0;
+            captureReplicated(actor,pack,memory,100);
+            actor.boxZ=.2f*delta;actor.floorY+=.05f*delta;actor.mSwingTime=1;
+            auto s=captureReplicated(actor,pack,memory,100+delta);
+            if (delta>=1 && delta<=4) {
+                assert(s.replicated && std::abs(s.forward-.2)<1.e-6 && std::abs(s.vertical-.05)<1.e-6);
+            } else assert(!s.replicated && s.forward==0. && s.vertical==0.);
+            assert(s.attack==(delta==1));
+        }
+        actor.boxZ+=12.f;
+        auto warp=captureReplicated(actor,pack,memory,101);
+        assert(warp.forward==0. && warp.vertical==0.);
+        actor.mTickCount=103;actor.boxZ+=.4f;
+        auto live=captureReplicated(actor,pack,memory);
+        assert(!live.replicated && live.forward==0.);
+    }
     MovesSwing p;
     Item plain{},food{Anim::Eat,true},drink{Anim::Drink};
     unsigned steps=0;
