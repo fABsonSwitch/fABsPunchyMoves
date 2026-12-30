@@ -15,7 +15,11 @@ namespace punchy_moves {
 namespace host {
 #include "poses.inl"
 ModeSignal signal=ModeSignal::Build;
-ModeSignal epicState() { return signal; }
+std::uint64_t gestureActor{};
+ModeSignal epicState(std::uint64_t actor,bool* gesture) {
+    *gesture=gestureActor && (!actor || actor==gestureActor);
+    return signal;
+}
 #include "lookup.inl"
 #include "view.inl"
 }
@@ -98,7 +102,7 @@ struct Actor {
 bool combat{};
 unsigned protectedHands{},socketQueries{};
 unsigned socketMask(Actor&) { ++socketQueries;return protectedHands; }
-bool foreignMode() { return combat; }
+bool foreignMode(std::uint64_t actor) { return combat || actor==host::gestureActor; }
 bool physics{};
 bool GetModuleHandleW(wchar_t const* name) { return physics && std::wstring_view(name)==L"fABsPhysicsPro.dll"; }
 std::atomic<Lookup> lookup{host::lookup};
@@ -204,6 +208,31 @@ void exercise(fixtures::Input nodes) {
         assert(flags()==1 && ask(0,1));
         host::signal=ModeSignal::Build;
         assert(flags()==1 && ask(1,1) && out==saved);
+        host::gestureActor=42;
+        assert(!flags() && !ask(0,1) && !ask(1,1) && out==saved);
+        camera::enabled=true;
+        assert(flags()==2);
+        camera::enabled=false;
+        host::gestureActor=41;
+        assert(flags()==1 && ask(1,1));
+        host::gestureActor=0;
+        host::Poses::Return handoff;
+        Sample stamp;
+        stamp.actor=42;stamp.dimension=3;stamp.tick=5;
+        handoff.held(stamp);
+        stamp.actor=43;assert(handoff.since(stamp)==3);
+        stamp.actor=42;stamp.dimension=4;assert(handoff.since(stamp)==3);
+        stamp.dimension=3;stamp.tick=4;assert(handoff.since(stamp)==3);
+        stamp.tick=6;p->resumeTick=handoff.since(stamp);
+        assert(p->weight(0.f)==0. && p->weight(1.f)>0. && p->weight(1.f)<.25);
+        stamp.tick=7;p->resumeTick=handoff.since(stamp);
+        assert(p->weight(.5f)==.5);
+        assert(ask(1,.5f) && std::abs(out[12]+1.f)<.0001f);
+        stamp.tick=8;p->resumeTick=handoff.since(stamp);
+        assert(p->weight(1.f)==1.);
+        stamp.tick=9;p->resumeTick=handoff.since(stamp);
+        assert(p->resumeTick==3 && ask(1,1) && out==saved);
+
         assert(!ask(2,1.f) && !ask(1,-1) && !ask(1,1.1f));
         for (int i=0;i<7;++i)
             assert(!host::heldMatrix(i==0?0:1,i==1?43:42,i==2?9:8,i==3?4:3,i==4?82:81,
@@ -243,6 +272,14 @@ void exercise(fixtures::Input nodes) {
         unchanged();assert(!flags());
         --*id;
     }
+    host::gestureActor=42;
+    {
+        Scope draw(&render,nullptr);
+        draw.apply(*component,joints);
+        assert(draw.edits.empty());
+        unchanged();
+    }
+    host::gestureActor=0;
     for (bool early:{false,true}) {
         auto& leg=nodes[layout.index[rig::LeftLeg]];
         auto old=leg;

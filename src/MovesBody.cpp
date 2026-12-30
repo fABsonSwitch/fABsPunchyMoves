@@ -52,11 +52,12 @@ struct Guard {
     Guard() { ++active; }
     ~Guard() { --active; }
 };
-bool foreignMode() {
+bool foreignMode(std::uint64_t actor) {
     HMODULE module{};
     if (!GetModuleHandleExW(0,L"fABsEpicFight.dll",&module)) return false;
     auto state=std::bit_cast<int (*)()>(GetProcAddress(module,"EpicFight_InCombatV1"));
-    bool owns=!state || state()!=0;
+    auto emote=std::bit_cast<int(*)(std::uint64_t)>(GetProcAddress(module,"EpicFight_EmoteV1"));
+    bool owns=!state || state()!=0 || (emote && emote(actor));
     FreeLibrary(module);
     return owns;
 }
@@ -169,7 +170,7 @@ struct Scope {
     BaseActorRenderContext* directContext{};
     Scope(BaseActorRenderContext* frame, Actor* actor):ctx(frame),direct(actor) { top=this; }
     void submitFace() const noexcept {
-        if (previous || edits.empty() || epoch!=generation.load() || !lookup.load() || foreignMode()) return;
+        if (previous || edits.empty() || epoch!=generation.load() || !lookup.load()) return;
         for (auto const& edit:edits) {
             auto& params=*edit.component->mRenderParams;
             auto* render=ctx?ctx:directContext;
@@ -177,6 +178,7 @@ struct Scope {
             auto* local=render->mClientInstance.getLocalPlayer();
             if (!local || params.mActor!=local || (direct && direct!=local) ||
                 local->mAnimationComponent.get()!=edit.component.get()) continue;
+            if (foreignMode(std::uint64_t(local->getRuntimeID().rawID))) return;
             auto* joints=edit.reacquire();
             int i=edit.pose.layout.index[rig::Head];
             if (!joints || i<0 || size_t(i)>=edit.count) continue;
@@ -248,7 +250,7 @@ struct Scope {
             }
         if (edits.size()>=16) return;
         MOVES_STEP(9);
-        if (foreignMode()) { ++foreign; return; }
+        if (foreignMode(std::uint64_t(player->getRuntimeID().rawID))) { ++foreign; return; }
         float turn{};
         Frame request{slot,std::uint64_t(player->getRuntimeID().rawID),int(player->mTickCount),
                       int(player->getDimensionId()),std::clamp(float(render->mFrameAlpha),0.f,1.f),&turn};

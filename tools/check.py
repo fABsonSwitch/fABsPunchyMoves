@@ -36,7 +36,7 @@ def host_adapters(work):
     capture = read("MovesCapture.cpp")
     emit("Capture.inl", capture[capture.index("#include <array>"):])
     client = read("Client.cpp")
-    emit("poses.inl", cut(client, "struct Poses {", "ModeSignal epicState()"))
+    emit("poses.inl", cut(client, "struct Poses {", "ModeSignal epicState("))
     emit("lookup.inl", cut(client, "body::Receipt lookup(", "void clear()"))
     emit("view.inl", cut(client, "std::uint32_t PunchyMoves_ViewV1(", "class Mod {"))
     body = read("MovesBody.cpp")

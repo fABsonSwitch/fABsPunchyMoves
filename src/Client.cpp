@@ -34,6 +34,24 @@ namespace punchy_moves {
 namespace {
 editor::GuideTimer guide;
 struct Poses {
+    // Epic Fight keeps the body until its own release clip has faded.
+    // Resume from neutral over the next three ticks, including item sockets.
+    struct Return {
+        std::uint64_t actor{};
+        int tick{},dimension{};
+        void held(Sample const& s) { actor=s.actor;tick=s.tick;dimension=s.dimension; }
+        int since(Sample const& s) const {
+            auto elapsed=std::int64_t(s.tick)-tick;
+            return actor && s.actor==actor && s.dimension==dimension && elapsed>=0 && elapsed<=3 ?
+                   std::max(0,int(elapsed)-1) : 3;
+        }
+    };
+    int resumeTick{3};
+    double weight(float alpha) const { return smoother((resumeTick+double(alpha))/3.); }
+    void resume(Pose& result,float alpha) const {
+        if (resumeTick<3) result=mix({},result,weight(alpha));
+    }
+
     std::uint64_t actor{};
     int tick{},dimension{},main{-1},off{-1};
     mutable std::atomic<float> drawn{-1.f};
@@ -52,6 +70,7 @@ struct Poses {
 };
 constexpr unsigned slots=4;
 std::array<Controller,slots> controllers;
+std::array<Poses::Return,slots> gestureExit;
 std::array<std::atomic<std::shared_ptr<Poses const>>,slots> frames;
 std::array<std::atomic_bool,256> held{};
 std::atomic_bool running{},acceptKeys{},reported{},fullKeyboard{};
@@ -60,11 +79,16 @@ std::shared_ptr<Bundle const> pack;
 std::mutex simulation;
 ViewTable<slots> views;
 
-ModeSignal epicState() {
+ModeSignal epicState(std::uint64_t actor=0,bool* gesture=nullptr) {
+    if (gesture) *gesture=false;
     HMODULE mod{};
     if (!GetModuleHandleExW(0,L"fABsEpicFight.dll",&mod)) return ModeSignal::Absent;
     auto query=std::bit_cast<int(*)()>(GetProcAddress(mod,"EpicFight_InCombatV1"));
     auto signal=!query?ModeSignal::Unknown:query()==0?ModeSignal::Build:ModeSignal::Combat;
+    if (gesture && signal==ModeSignal::Build) {
+        auto emote=std::bit_cast<int(*)(std::uint64_t)>(GetProcAddress(mod,"EpicFight_EmoteV1"));
+        *gesture=emote && emote(actor);
+    }
     FreeLibrary(mod);
     return signal;
 }
@@ -81,15 +105,17 @@ body::Receipt lookup(body::Frame const& f,Pose& result) noexcept {
     p->lean.apply(result,f.alpha);
     p->ride.apply(result,f.alpha);
     p->cart.apply(result,f.alpha);
+    p->resume(result,f.alpha);
     // An old draw must never claim ownership of a newer actor or tick.
     if (!result.authored.any()) return {};
-    if (f.turn) *f.turn=p->wall.offset(f.alpha)+p->step.offset(f.alpha);
+    if (f.turn) *f.turn=float((p->wall.offset(f.alpha)+p->step.offset(f.alpha))*p->weight(f.alpha));
     return {p,&p->drawn};
 }
 // A mode change can arrive after the last body pass in this tick.
-bool animationAvailable() {
-    auto mode=epicState();
-    return mode==ModeSignal::Build || mode==ModeSignal::Absent;
+bool animationAvailable(std::uint64_t actor=0) {
+    bool gesture{};
+    auto mode=epicState(actor,&gesture);
+    return !gesture && (mode==ModeSignal::Build || mode==ModeSignal::Absent);
 }
 // Punchy leaves the native item joints intact and applies the imported
 // item channels at its Java hand pivot, after the animated arm.
@@ -100,10 +126,11 @@ std::uint32_t heldMatrix(std::uint32_t sub,std::uint64_t actor,int tick,int dime
     auto p=frames[sub].load();
     if (!p || p->actor!=actor || p->tick!=tick || p->dimension!=dimension ||
         (hand?p->off:p->main)!=item || p->drawn.load()<0.f || !(views.query(sub,actor,tick)&1u) ||
-        !animationAvailable()) return 0;
+        !animationAvailable(actor)) return 0;
     auto bone=hand?Bone::LeftItem:Bone::RightItem;
     auto i=slot(bone,Component::Position);
     auto pose=p->greeting.at(p->previous,p->current,alpha);
+    p->resume(pose,alpha);
     if (!pose.authored[i] && !pose.authored[i+1] && !pose.authored[i+2]) return 0;
     auto const& pos=pose.value[i];
     auto const& rot=pose.value[i+1];
@@ -131,6 +158,7 @@ void clear() {
     for (auto& f:frames) f.store(nullptr);
     for (auto& c:controllers) c.reset();
     views.reset();
+    gestureExit={};
     body::reset();
     resetCapture();
     camera::reset();
@@ -215,11 +243,13 @@ void advance(LocalPlayer& player) {
     auto slot=unsigned(player.getClientSubId());
     if (slot>=slots) return;
     auto cfg=settings::read();
-    auto mode=epicState();
+    bool gesture{};
+    auto mode=epicState(player.hasRuntimeID()?std::uint64_t(player.getRuntimeID().rawID):0,&gesture);
     IClientInstance& client=player.mClient;
-    bool usable=cfg->enabled && player.hasRuntimeID() && player.isAlive() && !player.isSpectator()
+    bool available=cfg->enabled && player.hasRuntimeID() && player.isAlive() && !player.isSpectator()
         && (mode==ModeSignal::Build || mode==ModeSignal::Absent);
-    bool focus=usable && client.getMouseGrabbed() && client.isInGameInputEnabled() &&
+    bool usable=available && !gesture;
+    bool focus=available && client.getMouseGrabbed() && client.isInGameInputEnabled() &&
                (slot!=0 || !camera::foreignEditor());
     std::optional<camera::Settings> preview;
     if (slot==0) {
@@ -238,7 +268,7 @@ void advance(LocalPlayer& player) {
         bool entering=intro || (bits & (1u<<settings::Edit));
         if (entering)
             for (std::size_t i=0;i<settings::Count;++i) shortcuts.push_back({settings::labels[i],cfg->keys[i]});
-        editor::tick(player,cfg->camera,usable,shortcuts,intro,entering && settings::controlsAvailable());
+        editor::tick(player,cfg->camera,available,shortcuts,intro,entering && settings::controlsAvailable());
         if (intro && editor::visible()) guide.shown=true;
         if (auto saved=editor::take(&action)) {
             settings::update(*saved,action.tutorialSeen);
@@ -250,15 +280,20 @@ void advance(LocalPlayer& player) {
         emotes::tick(player,*pack,usable,bindings);
     }
     auto s=capture(player,*pack);
-    s.foreign=!usable;
-    if (slot==0 && usable && controllers[slot].advances(*pack,s)) s.emote=emotes::take();
+    s.foreign=!available;
     camera::publish(slot,player,s,preview.value_or(cfg->camera),mode,focus || preview.has_value());
+    // An accepted Epic Fight emote claims the body without switching cameras.
+    s.foreign=!usable;
+    if (!available) gestureExit[slot]={};
+    else if (gesture) gestureExit[slot].held(s);
+    if (slot==0 && usable && controllers[slot].advances(*pack,s)) s.emote=emotes::take();
     auto& c=controllers[slot];
     bool present=false;
     if (usable) {
         auto next=std::make_shared<Poses>();
         next->actor=s.actor; next->tick=s.tick; next->dimension=s.dimension;
         next->main=s.equipment.main;next->off=s.equipment.off;
+        next->resumeTick=gestureExit[slot].since(s);
         auto old=frames[slot].load();
         next->previous=c.pose(pack,s,0.f,old?old->previousDraw(s):-1.f);
         next->current=c.pose(pack,s,1.f);
@@ -324,7 +359,12 @@ extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_ItemV1(
 extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_ViewV1(std::uint32_t slot,std::uint64_t actor,int tick) noexcept {
     if (!running || slot>=frames.size()) return 0;
     auto result=views.query(slot,actor,tick);
-    if (result && !animationAvailable()) return 0;
+    if (result) {
+        bool gesture{};
+        auto mode=epicState(actor,&gesture);
+        if (mode==ModeSignal::Unknown || mode==ModeSignal::Combat) return 0;
+        if (gesture) result&=~1u;
+    }
     auto poses=frames[slot].load();
     if (!poses || poses->actor!=actor || poses->tick!=tick || poses->drawn.load()<0.f) result&=~1u;
     return camera::applied(slot,actor,tick) ? result|2u : result;
