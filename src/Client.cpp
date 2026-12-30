@@ -57,6 +57,7 @@ struct Poses {
     std::uint64_t actor{};
     int tick{},dimension{},main{-1},off{-1};
     mutable std::atomic<float> drawn{-1.f};
+    mutable body::RemoteRig rig;
     float previousDraw(Sample const& sample) const {
         if (actor!=sample.actor || dimension!=sample.dimension ||
             std::int64_t(tick)+1!=sample.tick) return -1.f;
@@ -193,6 +194,7 @@ body::Receipt lookup(body::Frame const& f,Pose& result) noexcept {
     // An old draw must never claim ownership of a newer actor or tick.
     if (!result.authored.any()) return {};
     if (f.turn) *f.turn=float((p->wall.offset(f.alpha)+p->step.offset(f.alpha))*p->weight(f.alpha));
+    if (f.remote && f.accepted) *f.accepted=&p->rig;
     return {p,&p->drawn};
 }
 // A mode change can arrive after the last body pass in this tick.
@@ -203,14 +205,7 @@ bool animationAvailable(std::uint64_t actor=0) {
 }
 // Punchy leaves the native item joints intact and applies the imported
 // item channels at its Java hand pivot, after the animated arm.
-std::uint32_t heldMatrix(std::uint32_t sub,std::uint64_t actor,int tick,int dimension,
-                         int item,std::uint32_t hand,float alpha,float* out) noexcept {
-    if (!out || !running || sub>=frames.size() || !actor || item<0 || hand>1 ||
-        !(alpha>=0.f && alpha<=1.f)) return 0;
-    auto p=frames[sub].load();
-    if (!p || p->actor!=actor || p->tick!=tick || p->dimension!=dimension ||
-        (hand?p->off:p->main)!=item || p->drawn.load()<0.f || !(views.query(sub,actor,tick)&1u) ||
-        !animationAvailable(actor)) return 0;
+std::uint32_t itemDelta(std::shared_ptr<Poses const> const& p,std::uint32_t hand,float alpha,float* out) noexcept {
     auto bone=hand?Bone::LeftItem:Bone::RightItem;
     auto i=slot(bone,Component::Position);
     auto pose=p->greeting.at(p->previous,p->current,alpha);
@@ -233,6 +228,29 @@ std::uint32_t heldMatrix(std::uint32_t sub,std::uint64_t actor,int tick,int dime
     out[12]=float(-pos[0]);out[13]=float(-pos[2]);out[14]=float(pos[1]);out[15]=1.f;
     return 1;
 }
+std::uint32_t heldMatrix(std::uint32_t sub,std::uint64_t actor,int tick,int dimension,
+                         int item,std::uint32_t hand,float alpha,float* out) noexcept {
+    if (!out || !running || sub>=frames.size() || !actor || item<0 || hand>1 ||
+        !(alpha>=0.f && alpha<=1.f)) return 0;
+    auto p=frames[sub].load();
+    if (!p || p->actor!=actor || p->tick!=tick || p->dimension!=dimension ||
+        (hand?p->off:p->main)!=item || p->drawn.load()<0.f || !(views.query(sub,actor,tick)&1u) ||
+        !animationAvailable(actor)) return 0;
+    return itemDelta(p,hand,alpha,out);
+}
+std::uint32_t remoteMatrix(std::uint32_t sub,std::uint64_t actor,std::uintptr_t identity,
+                           int tick,int dimension,std::int64_t serial,int item,std::uint32_t hand,
+                           float alpha,int* hierarchy,float* out) noexcept {
+    if (!out || !hierarchy || !running || sub>=peers.size() || !actor || !identity ||
+        item<0 || hand>1 || !(alpha>=0.f && alpha<=1.f)) return 0;
+    auto p=peers[sub].find({sub,actor,tick,dimension,alpha,identity});
+    if (!p || p->dimension!=dimension || (hand?p->off:p->main)!=item || p->drawn.load()<0.f) return 0;
+    auto rig=p->rig.drawn.load();
+    if (!rig.count || rig.serial!=serial || rig.hierarchy<0) return 0;
+    *hierarchy=rig.hierarchy;
+    return rig.count | (itemDelta(p,hand,alpha,out)?256u:0u);
+}
+
 void clear() {
     std::lock_guard guard(simulation);
     acceptKeys=false;
@@ -459,6 +477,12 @@ LL_TYPE_INSTANCE_HOOK(PlayerTick,ll::memory::HookPriority::Normal,LocalPlayer,&L
     }
 }
 } // namespace
+
+extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_RemoteItemV1(
+    std::uint32_t slot,std::uint64_t actor,std::uintptr_t identity,int tick,int dimension,
+    std::int64_t serial,int item,std::uint32_t hand,float alpha,int* hierarchy,float* out) noexcept {
+    return remoteMatrix(slot,actor,identity,tick,dimension,serial,item,hand,alpha,hierarchy,out);
+}
 
 extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_ItemV1(
     std::uint32_t sub,std::uint64_t actor,int tick,int dimension,int item,

@@ -257,9 +257,10 @@ struct Scope {
         MOVES_STEP(9);
         if (!remote && foreignMode(std::uint64_t(player->getRuntimeID().rawID))) { ++foreign; return; }
         float turn{};
+        RemoteRig* accepted{};
         Frame request{slot,std::uint64_t(player->getRuntimeID().rawID),int(player->mTickCount),
                       int(player->getDimensionId()),std::clamp(float(render->mFrameAlpha),0.f,1.f),
-                      remote?reinterpret_cast<std::uintptr_t>(player):0,&turn};
+                      remote?reinterpret_cast<std::uintptr_t>(player):0,&accepted,&turn};
         Pose pose;
         MOVES_STEP(10);
         auto applied=fn(request,pose);
@@ -298,6 +299,7 @@ struct Scope {
             edit.inheritHead(i,bones[index]);
             put(*bones[index].mTransform,result.target[i]);
         }
+        if (remote && accepted) accepted->drawn.store({frame,int(key),std::uint32_t(n)});
         applied->store(request.alpha);
         if (result.layout.kind==rig::Kind::Stock) ++stock; else ++epic;
         for (auto p:{rig::LeftItem,rig::RightItem})

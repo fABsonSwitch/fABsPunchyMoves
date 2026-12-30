@@ -254,6 +254,8 @@ void exercise(fixtures::Input nodes) {
         auto remote=std::make_shared<host::Poses>();
         remote->actor=42;remote->tick=8;remote->dimension=3;
         remote->current.set(slot(Bone::LeftArm,Component::Rotation),{-29.,0.,0.});
+        remote->off=19;
+        remote->current.set(slot(Bone::LeftItem,Component::Position),{2.,0.,0.});
         remote->previous=remote->current;
         auto list=std::make_shared<host::SeenPlayers::List>();
         (*list)[42]={reinterpret_cast<std::uintptr_t>(&player),remote};
@@ -264,6 +266,16 @@ void exercise(fixtures::Input nodes) {
             Scope draw(direct?nullptr:&render,direct?&player:nullptr);
             draw.apply(*component,joints);
             assert(!draw.edits.empty());
+            std::array<float,16> output{};
+            int hierarchy=-1;
+            auto grip=[&](int item,int serial,std::uintptr_t identity=0) {
+                return host::remoteMatrix(1,42,identity?identity:reinterpret_cast<std::uintptr_t>(&player),
+                    8,3,serial,item,1,render.mFrameAlpha,&hierarchy,output.data());
+            };
+            assert(grip(19,1)==(nodes.size()|256u));
+            assert(hierarchy==fixtures::hierarchy && output[12]==-2.f && output[15]==1.f);
+            assert(grip(19,2)==0 && grip(20,1)==0 && grip(19,1,654)==0);
+
             assert(std::abs(raw(rig::LeftArm)[3]+29.f)<1.e-4f);
             draw.submitFace();assert(!face::submissions);
         }
