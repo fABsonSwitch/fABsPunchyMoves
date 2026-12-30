@@ -19,6 +19,8 @@ The local Punchy Moves 1.1d Fabric manifest reports 1.1+d and Minecraft 26.4 thr
 | Fluid compat v2 | Sequence defaults, overrides, variants, one-handed clips and overlays, hand-relative retention, masks, locomotion influence, phase names and final-frame selection. |
 | Java emote manager and wheel | Both invoke the same animation. The original C menu and H, J, K and L direct keys remain metadata. For Bedrock use U after mouse controls are restored, keep direct keys unbound and support per-user remaps. |
 
+Face cues cover selected item and movement reactions. The first matching eye pose and first explicit blink rate are selected independently. Eating, drinking, horn use, aiming and injury use half-pixel masks on supported skins. Full expression coverage, extra face layers, timed reactions and skin compatibility are still under review.
+
 ## Client integration
 
 The local client advances the controller on player ticks and interpolates between sampled poses during rendering. The player’s skin stays on the Bedrock rig. Moves applies pose channels at the animation controller boundary and restores them after that draw. GUI portraits, maps, first-person draws, sleeping, spectators and unsupported layouts stay with the game.

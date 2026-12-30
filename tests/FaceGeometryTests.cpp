@@ -1,4 +1,5 @@
 #include "MovesFaceGeometry.h"
+#include "MovesSample.h"
 #include <cstdlib>
 #include <iostream>
 #include <limits>
@@ -120,6 +121,40 @@ void overlays() {
     CHECK(squeeze.quads[5].x0>squeeze.quads[6].x0);
     CHECK(!compose(red,{0,0,std::numeric_limits<float>::quiet_NaN()},64).size);
 }
+void activities() {
+    punchy_moves::Sample s;
+    s.usingItem=true;s.group="CONSUMABLE";s.phase="eating";
+    CHECK(observe(s,false).pose==Cue::Joy);
+    s.phase="drinking";
+    CHECK(observe(s,false).pose==Cue::Zen);
+    CHECK(observe(s,true).pose==Cue::Happy);
+    s.group="SPYGLASS";s.left=true;
+    CHECK(observe(s,true).pose==Cue::ScopeLeft);
+    s={};s.shield=true;s.underwater=true;
+    auto guard=observe(s,false);
+    CHECK(guard.pose==Cue::Determined && guard.pace==.5f);
+    s.shield=false;
+    CHECK(observe(s,false).pose==Cue::Squint);
+    s.mining=true;CHECK(observe(s,false).pose==Cue::Focus);
+    s={};s.riding="minecraft:minecart";s.vehicleHorizontal=.09f;
+    CHECK(observe(s,false).pose==Cue::Happy);
+    s.vehicleHorizontal=.1f;
+    CHECK(observe(s,false).pose==Cue::Surprised);
+    s.riding="minecraft:oak_boat";CHECK(observe(s,false).pose==Cue::Relaxed);
+    s.riding="minecraft:zombie_nautilus";CHECK(observe(s,false).pose==Cue::Curious);
+    for (auto h:{32,64}) for (auto cue:{Cue::Joy,Cue::Zen}) {
+        auto layout=*detect(hood(".RR..RR."));
+        auto signal=sample(1,5,55,0,0,12,false,cue,0.f);
+        CHECK(signal.arc==(cue==Cue::Joy) && signal.cup==(cue==Cue::Zen));
+        auto mesh=compose(layout,signal,h);
+        CHECK(mesh.size==8);
+        CHECK(near(mesh.quads[1].y0,cue==Cue::Joy?-4.f:-3.5f));
+        CHECK(near(mesh.quads[2].y0,cue==Cue::Joy?-3.5f:-4.f));
+        auto injury=sample(1,5,55,0,0,5,false,cue,0.f);
+        CHECK(injury.press && !injury.arc && !injury.cup);
+    }
+}
+
 void expressions() {
     CHECK(cue("SPYGLASS",true,false,false,true)==Cue::ScopeRight);
     CHECK(cue("SPYGLASS",true,false,true,false)==Cue::ScopeLeft);
@@ -240,6 +275,7 @@ int main() {
     matches();
     overlays();
     expressions();
+    activities();
     movement();
     transforms();
     std::cout<<checks<<" face geometry checks over 4000 sampled quarter-ticks passed\n";

@@ -52,7 +52,7 @@ struct Frame {
     int dimension{},tick{},scan{},still{},hurt{12};
     unsigned width{},height{};
     bool behind{};
-    Cue expression{};
+    Reaction expression{};
     std::optional<Layout> layout;
 };
 std::array<std::atomic<std::shared_ptr<Frame const>>,4> published;
@@ -102,7 +102,7 @@ void capture(unsigned slot,::LocalPlayer& player,Sample const& s,bool playing) {
     auto previous=cell.load();
     auto f=std::make_shared<Frame>();
     f->actor=s.actor;f->tick=s.tick;f->dimension=s.dimension;f->token=signature(data);
-    f->expression=cue(s.group,s.usingItem,s.charged,s.left,playing);
+    f->expression=observe(s,playing);
     f->width=image.mWidth;f->height=image.mHeight;
     bool match=previous && previous->actor==s.actor && previous->dimension==s.dimension &&
                previous->token==f->token && previous->width==f->width && previous->height==f->height &&
@@ -217,7 +217,7 @@ void render(::BaseActorRenderContext& ctx,::LocalPlayer& player,std::int64_t ser
     auto look=player.getViewVector(alpha);
     auto pitch=glm::degrees(std::asin(std::clamp(-look.y,-1.f,1.f)));
     auto signal=sample(std::uint32_t(f->actor),float(f->tick)+alpha,float(f->still)+alpha,
-                       pitch,yaw,float(f->hurt)+alpha,f->behind,f->expression);
+                       pitch,yaw,float(f->hurt)+alpha,f->behind,f->expression.pose,f->expression.pace);
     auto geometry=compose(*f->layout,signal,desc.mHeight==desc.mWidth?64:32);
     if (!geometry.size) { note(Stage::Idle,"view",view);return; }
     float scale=.9375f;

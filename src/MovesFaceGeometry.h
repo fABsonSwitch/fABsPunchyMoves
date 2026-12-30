@@ -64,22 +64,109 @@ inline std::optional<Layout> detect(Grid const& grid) {
 // The supplied catalog has no named face overrides. Expressions uses
 // Happy for an active emote. The spyglass follows the actual use arm,
 // whereas the bow and charged crossbow follow the dominant arm.
-enum class Cue { None, Happy, Aim, ScopeRight, ScopeLeft, Loading };
-inline Cue cue(std::string_view group,bool usingItem,bool charged,bool left,bool playing) {
-    if (group=="SPYGLASS" && usingItem) return left?Cue::ScopeLeft:Cue::ScopeRight;
-    if (playing) return Cue::Happy;
-    if (group=="CROSSBOW" && usingItem && !charged) return Cue::Loading;
-    if ((group=="BOW" && usingItem) || (group=="CROSSBOW" && charged)) return Cue::Aim;
-    return Cue::None;
+enum class Cue { None,Happy,Aim,ScopeRight,ScopeLeft,Loading,Joy,Zen,Determined,Focus,Brush,Map,
+                 Squint,Relaxed,Curious,Surprised,Sneak };
+struct Activity {
+    bool scope{},left{},horn{},emote{},charging{},loading{},aim{},blocking{},eating{},drinking{};
+    bool map{},brush{},mining{},swimSprint{},underwater{},swimming{},gliding{},fastGlide{},flying{},fastFlight{};
+    bool rail{},saddle{},nautilus{},boat{},passenger{},running{},crouch{},moving{},crawling{};
+};
+struct Reaction {
+    Cue pose{};
+    float pace{-1.f};
+    int priority{};
+};
+inline Reaction reaction(Activity const& a) {
+    Reaction r;
+    // First matching pose and first explicit blink rate win independently.
+    auto pick=[&](bool active,int rank,Cue pose,float pace=-1.f) {
+        if (!active) return;
+        if (!r.priority) { r.pose=pose; r.priority=rank; }
+        if (r.pace<0.f) r.pace=pace;
+    };
+    pick(a.scope,950,a.left?Cue::ScopeLeft:Cue::ScopeRight,0.f);
+    pick(a.horn,930,Cue::Joy,0.f);
+    pick(a.emote,920,Cue::Happy,.8f);
+    pick(a.charging,910,Cue::Determined);
+    pick(a.loading,900,Cue::Loading);
+    pick(a.aim,890,Cue::Aim,0.f);
+    pick(a.blocking,870,Cue::Determined);
+    pick(a.eating,850,Cue::Joy,0.f);
+    pick(a.drinking,840,Cue::Zen,0.f);
+    pick(a.map,815,Cue::Map);
+    pick(a.brush,805,Cue::Brush);
+    pick(a.mining,795,Cue::Focus);
+    pick(a.swimSprint,600,Cue::Determined);
+    pick(a.underwater,595,Cue::Squint,.5f);
+    pick(a.swimming,590,Cue::Focus);
+    pick(a.fastGlide,545,Cue::Squint);
+    pick(a.gliding,540,Cue::Happy,.8f);
+    pick(a.fastFlight,535,Cue::Determined);
+    pick(a.flying,530,Cue::Relaxed,.7f);
+    pick(a.rail,460,Cue::Surprised,0.f);
+    pick(a.saddle,455,Cue::Joy,0.f);
+    pick(a.nautilus,450,Cue::Curious);
+    pick(a.boat,445,Cue::Relaxed,.7f);
+    pick(a.passenger,440,Cue::Happy,.75f);
+    pick(a.running,395,Cue::Determined);
+    pick(a.crouch && a.moving,385,Cue::Sneak);
+    pick(a.crouch,380,Cue::Focus);
+    pick(a.crawling,375,Cue::Focus);
+    if (r.pace<0.f && a.moving && !a.running) r.pace=1.f;
+    return r;
 }
+inline Activity held(std::string_view group,bool usingItem,bool charged,bool left,bool playing) {
+    Activity a;
+    a.scope=group=="SPYGLASS" && usingItem;
+    a.left=left;
+    a.horn=group=="HORNS" && usingItem;
+    a.emote=playing;
+    a.charging=(group=="TRIDENT" || group=="SPEAR") && usingItem;
+    a.loading=group=="CROSSBOW" && usingItem && !charged;
+    a.aim=(group=="BOW" && usingItem) || (group=="CROSSBOW" && charged);
+    a.map=group=="MAP";
+    a.brush=group=="BRUSH" && usingItem;
+    return a;
+}
+inline Cue cue(std::string_view group,bool usingItem,bool charged,bool left,bool playing) {
+    return reaction(held(group,usingItem,charged,left,playing)).pose;
+}
+inline Reaction observe(auto const& s,bool playing) {
+    auto a=held(s.group,s.usingItem,s.charged,s.left,playing);
+    a.blocking=s.shield;
+    a.eating=s.usingItem && s.phase=="eating";
+    a.drinking=s.usingItem && s.phase=="drinking";
+    a.mining=s.mining;
+    a.swimSprint=s.swimming && s.underwater && s.sprint;
+    a.underwater=s.underwater;
+    a.swimming=s.swimming;
+    a.gliding=s.gliding;
+    a.fastGlide=s.gliding && std::hypot(s.forward,s.right)>=.5;
+    a.flying=s.flying;
+    a.fastFlight=s.flying && (s.flightSprint || s.sprint);
+    a.passenger=!s.riding.empty();
+    if (a.passenger) {
+        a.rail=s.riding.ends_with("minecart") && s.vehicleHorizontal>=.1f;
+        a.saddle=s.riding=="minecraft:pig" || s.riding=="minecraft:strider";
+        a.nautilus=s.riding=="minecraft:nautilus" || s.riding=="minecraft:zombie_nautilus";
+        a.boat=s.riding.ends_with("boat") || s.riding.ends_with("raft");
+    }
+    a.moving=std::hypot(s.forward,s.right)>.0125;
+    a.running=s.sprint && a.moving && s.grounded;
+    a.crouch=s.crouch;
+    a.crawling=s.crawling;
+    return reaction(a);
+}
+
 struct Signal {
     float lid{},wide{},x{},y{};
     bool press{},blank{};
     float lower{},smile{};
     int line{-1};
+    bool arc{},cup{};
 };
 inline Signal sample(std::uint32_t actor,float age,float still,float pitch,float yaw,float hurt,bool behind,
-                     Cue gesture=Cue::None) {
+                     Cue gesture=Cue::None,float blinkRate=-1.f) {
     auto unit=[](float v){return std::clamp(v,0.f,1.f);};
     bool startled=hurt>=0 && hurt<12;
     if (startled) gesture=Cue::None;
@@ -88,6 +175,7 @@ inline Signal sample(std::uint32_t actor,float age,float still,float pitch,float
     bool happy=gesture==Cue::Happy;
     bool loading=gesture==Cue::Loading;
     float pace=startled || scope || aim?0.f:happy?.8f:1.f;
+    if (!startled && blinkRate>=0.f) pace=blinkRate;
     auto natural=idle(actor,age,{},pace);
     float up=unit(-pitch/45.f),down=unit(pitch/35.f);
     float glance=still>=40 && !startled && gesture==Cue::None?natural.strength:0;
@@ -99,6 +187,21 @@ inline Signal sample(std::uint32_t actor,float age,float still,float pitch,float
     r.wide=std::max(.9f*up,scope?.35f:0.f);
     r.x=-.55f*std::clamp(yaw/45.f,-1.f,1.f)+(glance>0?.45f*natural.horizontal:0);
     r.y=-.45f*up+.3f*down+.12f*glance;
+    if (gesture==Cue::Determined) r.lid=std::max(r.lid,.15f);
+    if (gesture==Cue::Focus || gesture==Cue::Brush) {
+        r.lid=std::max(r.lid,.3f);
+        r.lower=.2f;
+    }
+    if (gesture==Cue::Squint) { r.lid=std::max(r.lid,.45f);r.lower=.35f; }
+    if (gesture==Cue::Relaxed) r.lid=std::max(r.lid,.25f);
+    if (gesture==Cue::Curious) { r.wide=std::max(r.wide,.5f);r.x+=.3f;r.y-=.1f; }
+    if (gesture==Cue::Surprised) { r.wide=1.f;r.y-=.15f; }
+    if (gesture==Cue::Sneak) { r.lid=std::max(r.lid,.35f);r.x+=.45f; }
+    if (gesture==Cue::Map) r.wide=std::max(r.wide,.5f);
+    if (gesture==Cue::Map || gesture==Cue::Brush) r.y+=.4f;
+    r.arc=gesture==Cue::Joy;
+    r.cup=gesture==Cue::Zen;
+
     if (startled && hurt<4) {
         r.lid*=1.f-unit(hurt);
         r.wide=std::max(r.wide,unit(hurt));
@@ -135,9 +238,33 @@ inline Geometry compose(Layout const& layout,Signal s,int skinHeight) {
         auto cover=[&](float y0,float y1,float depth) {
             mesh.add(left,y0,right,y1,depth,eye.lidX,eye.lidY,skinHeight);
         };
+        if (s.arc || s.cup) {
+            cover(top,bottom,.02f);
+            int width=2*eye.width,height=2*eye.height;
+            auto mark=[&](int row,int lo,int hi) {
+                float y=top+.5f*float(row);
+                mesh.add(left+.5f*float(lo),y,left+.5f*float(hi),y+.5f,.026f,
+                         layout.solid?eye.x:eye.pupilX,eye.y,skinHeight);
+            };
+            if (width<4) mark(s.cup?height-1:std::max(0,height/2-1),0,width);
+            else {
+                int rows=width>=6 && height>=3?3:2;
+                for (int j=0;j<rows;++j) {
+                    int y=(height-rows)/2+(s.cup?rows-1-j:j);
+                    int x=rows-1-j;
+                    if (!j) mark(y,x,width-x);
+                    else {
+                        mark(y,x,x+1);
+                        mark(y,width-1-x,width-x);
+                    }
+                }
+            }
+            continue;
+        }
+
         if (s.press) {
             // A 3-row inward-pointing half-texel squint on each side.
-            float y=bottom-1.5f,mid=.5f*(left+right);
+            float y=std::min(top,bottom-1.5f),mid=.5f*(left+right);
             cover(std::min(top,y),bottom,.02f);
             for (int j=0;j<3;++j) {
                 bool outer=(j!=1)==(id==0);
