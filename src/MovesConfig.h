@@ -39,6 +39,13 @@ inline constexpr std::array<Text,Count> labels{
 inline constexpr std::array<Text,Count> names{
     "shoulderKey","editorKey","freeKey","wheelKey","helloKey","helloBothKey","staticKey","danceKey"
 };
+// A manual perspective press supersedes earlier camera toggles queued
+// for this tick. Repeats must not erase shortcuts pressed after F5.
+inline bool manualPerspective(std::atomic_uint& pending,bool repeated) {
+    if (repeated) return false;
+    pending.fetch_and(~((1u<<Shoulder)|(1u<<Free)));
+    return true;
+}
 struct Config {
     bool enabled{true};
     camera::Settings camera;

@@ -37,7 +37,7 @@ bool hideAvatar(unsigned slot, std::uint64_t actor, int tick);
 std::optional<bool> toggle(unsigned slot);
 void setEnabled(unsigned slot, bool on);
 void vanillaPerspective(unsigned slot);
-bool toggleFreeCamera(unsigned slot);
+bool toggleFreeCamera(unsigned slot,bool* active=nullptr);
 // The installed turn hook passes native degrees after sensitivity.
 bool turnFreeCamera(unsigned slot, float yawDegrees, float pitchDegrees);
 } // namespace camera

@@ -499,11 +499,13 @@ void vanillaPerspective(unsigned slot) {
     states[slot].manual();
     frames[slot].store(nullptr);
 }
-bool toggleFreeCamera(unsigned slot) {
+bool toggleFreeCamera(unsigned slot,bool* active) {
     std::lock_guard lock(control);
     if (slot>=slots || !enabled) return false;
     auto f=frames[slot].load();
-    return states[slot].toggleOrbit(f && !authority(slot,f->actor) && f->recent(f->tick));
+    if (!states[slot].toggleOrbit(f && !authority(slot,f->actor) && f->recent(f->tick))) return false;
+    if (active) *active=states[slot].orbit.has_value();
+    return true;
 }
 bool turnFreeCamera(unsigned slot,float yawDegrees,float pitchDegrees) {
     std::lock_guard lock(control);

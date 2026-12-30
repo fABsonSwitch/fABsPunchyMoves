@@ -147,6 +147,7 @@ class Player {
     Carry carry;
     double greetingBlend{};
     bool hasDisplay{};
+    GreetingWindow::Clock lastFade{};
     void clear() { stages.clear(); owner=Priority::Base; greetingBlend=0; }
     static constexpr size_t maxStages=16;
 public:
@@ -167,6 +168,10 @@ public:
         return !stages.empty() && stages.back().action.finished(time()+seconds);
     }
     GreetingWindow::Clock greetingClock(Pose const& result) const {
+        // The logic clock has expired but Java still samples the last
+        // fraction of the blend. Never keep it through a new action.
+        if (lastFade.clip && owner==Priority::Base && stages.empty() && !carry.active &&
+            displayed.value==result.value && displayed.authored==result.authored) return lastFade;
         if (owner!=Priority::Emote || stages.size()!=1 || carry.active ||
             stages.front().action.holdLast || stages.front().action.reverse ||
             displayed.value!=result.value || displayed.authored!=result.authored) return {};
@@ -217,6 +222,7 @@ public:
     }
     Pose update(Pose const& base, double seconds, Motion motion = Motion::Standing,
                 EmoteContext const& context = {}) {
+        lastFade={};
         if (owner==Priority::Foreign) return base;
         if (!std::isfinite(seconds) || seconds<0) seconds=0;
         if (owner==Priority::Emote && (!context.eligible() || motion!=Motion::Standing))
@@ -233,7 +239,11 @@ public:
                 // ends between ticks keeps its full weight to the last sample.
                 double live=std::clamp(std::ceil((end-before)*20.-1.e-8)/20.,0.,seconds);
                 greetingBlend=std::max(0.,std::min(1.,greetingBlend+8.*live)-6.*(seconds-live));
-                if (time()>=end && greetingBlend<=0.) clear();
+                if (time()>=end && greetingBlend<=0.) {
+                    if (stages.size()==1 && !carry.active && !active.holdLast && !active.reverse)
+                        lastFade={active.clip,end,0.};
+                    clear();
+                }
             } else if (active.finished(time())) {
                 carryTime=time()-end;
                 if (active.fade>0.) carry.capture(active.compose(base,end,motion),1./active.fade);

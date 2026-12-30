@@ -18,6 +18,7 @@
 #include "ll/api/mod/NativeMod.h"
 #include "ll/api/mod/RegisterHelper.h"
 #include "mc/client/game/IClientInstance.h"
+#include "mc/client/gui/GuiData.h"
 #include "mc/client/options/IOptionRegistry.h"
 #include "mc/client/input/KeyboardRemappingLayout.h"
 #include "mc/client/player/LocalPlayer.h"
@@ -150,7 +151,7 @@ void keyInput(ll::event::KeyInputEvent& e) {
     // modal even when this listener runs before the TPS listener.
     if (camera::foreignEditor()) return;
     if (code==VK_F5) {
-        if (!repeated) camera::vanillaPerspective(0);
+        if (settings::manualPerspective(pending,repeated)) camera::vanillaPerspective(0);
         return;
     }
     if (settings::modified(held)) return;
@@ -163,7 +164,13 @@ void keyInput(ll::event::KeyInputEvent& e) {
     if (!repeated) pending.fetch_or(1u<<action);
     e.cancel();
 }
-void handle(unsigned bits,settings::Config const& cfg) {
+void cameraNotice(IClientInstance& client,char const* message) {
+    if (client.isLeavingGame() || !client.isInGameInputEnabled() ||
+        !client.getMouseGrabbed() || client.getOptions().getHideHud()) return;
+    auto gui=client.getGuiData();
+    if (gui->mScreenSizeDataValid) gui->setActionBarMessage(message,std::nullopt);
+}
+void handle(unsigned bits,settings::Config const& cfg,IClientInstance& client) {
     if (bits & (1u<<settings::Edit)) { editor::request();return; }
     if (bits & (1u<<settings::Wheel)) { emotes::request();return; }
     if (bits & (1u<<settings::Shoulder)) {
@@ -171,9 +178,15 @@ void handle(unsigned bits,settings::Config const& cfg) {
             auto next=cfg.camera;
             next.enabled=*on;
             settings::update(next);
+            cameraNotice(client,*on?"Punchy Camera: enabled":"Punchy Camera: disabled");
         }
     }
-    if (bits & (1u<<settings::Free)) camera::toggleFreeCamera(0);
+    if (bits & (1u<<settings::Free)) {
+        bool active{};
+        auto message=camera::toggleFreeCamera(0,&active) ?
+            (active?"Orbit camera: enabled":"Orbit camera: disabled") : "Enable the custom camera first";
+        cameraNotice(client,message);
+    }
     for (std::size_t k=settings::Hello;k<settings::Count;++k)
         if (bits & (1u<<k)) emotes::trigger(*pack,k-settings::Hello);
 }
@@ -199,7 +212,7 @@ void advance(LocalPlayer& player) {
         if (acceptKeys.exchange(focus)!=focus) settings::clearModifiers(held);
         auto bits=pending.exchange(0);
         if (bits && focus && !editor::visible() && !emotes::visible()) {
-            handle(bits,*cfg);
+            handle(bits,*cfg,client);
             cfg=settings::read();
         }
         editor::Shortcuts shortcuts;

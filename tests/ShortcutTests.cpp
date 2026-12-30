@@ -32,7 +32,23 @@ static void orderedKeys() {
     assert(!modified(held) && held['L']);
     std::cout<<"PASS "<<checks<<" modifier chords, sided releases and focus changes\n";
 }
+static void perspectiveOrder() {
+    for (unsigned bits=0;bits<(1u<<Count);++bits) {
+        std::atomic_uint queued{bits};
+        assert(manualPerspective(queued,false));
+        unsigned preserved=bits&~((1u<<Shoulder)|(1u<<Free));
+        assert(queued.load()==preserved);
+        for (auto action:{Shoulder,Free}) {
+            queued=preserved;
+            queued.fetch_or(1u<<action);
+            assert(!manualPerspective(queued,true));
+            assert(queued.load()==(preserved|(1u<<action)));
+        }
+    }
+    std::cout<<"PASS F5 precedence across "<<(1u<<Count)<<" shortcut combinations\n";
+}
 int main() {
+    perspectiveOrder();
     orderedKeys();
     Config base;
     assert(base.enabled && base.camera.enabled);
