@@ -119,8 +119,8 @@ struct Edit {
             for (size_t j=0;j<live.size();++j)
                 if (live[j]!=pose.target[i][j]) {
                     saved[i][j]=live[j];
-                    if (j>=6 && std::abs(live[j])<1.e-5f) pose.target[i][j]=live[j];
                 }
+            rig::preserveMasks(rig::Part(i),live,pose.target[i]);
             inheritHead(i,b);
             put(*b.mTransform,pose.target[i]);
         }
@@ -262,6 +262,8 @@ struct Scope {
             auto& bone=bones[i];
             nodes[i]={bone.mName->getString(),int(bone.mParentBoneIndex),int(bone.mParentSkeletalHierarchyIndex),
                       get(*bone.mDefaultTransform),get(*bone.mTransform)};
+            if (nodes[i].rest[6]==rig::legMask && GetModuleHandleW(L"fABsPhysicsPro.dll"))
+                rig::normalizeLegRest(nodes[i]);
         }
         unsigned mask=0;
         if (n!=75 && (rig::has(pose,rig::RightItem) || rig::has(pose,rig::LeftItem)))

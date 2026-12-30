@@ -99,6 +99,8 @@ bool combat{};
 unsigned protectedHands{},socketQueries{};
 unsigned socketMask(Actor&) { ++socketQueries;return protectedHands; }
 bool foreignMode() { return combat; }
+bool physics{};
+bool GetModuleHandleW(wchar_t const* name) { return physics && std::wstring_view(name)==L"fABsPhysicsPro.dll"; }
 std::atomic<Lookup> lookup{host::lookup};
 std::atomic_uint64_t generation{},stock{},epic{},rejected{},foreign{},socketWrites{},socketPasses{};
 Raw get(Raw const& v) { return v; }
@@ -241,6 +243,39 @@ void exercise(fixtures::Input nodes) {
         unchanged();assert(!flags());
         --*id;
     }
+    for (bool early:{false,true}) {
+        auto& leg=nodes[layout.index[rig::LeftLeg]];
+        auto old=leg;
+        if (early) {
+            for (int i=6;i<9;++i) leg.rest[i]=leg.live[i]=1.f/4096.f;
+            Scope rejectedDraw(&render,nullptr);
+            rejectedDraw.apply(*component,joints);
+            assert(rejectedDraw.edits.empty());
+        }
+        physics=true;
+        receipt=publish();
+        receipt->current.set(slot(Bone::LeftLeg,Component::Rotation),{37.,0.,0.});
+        receipt->previous=receipt->current;
+        {
+            Scope draw(&render,nullptr);
+            draw.apply(*component,joints);
+            assert(draw.edits.size()==1);
+            if (!early) {
+                for (int i=6;i<9;++i) leg.live[i]=float(i-5)/16384.f;
+                draw.apply(*component,joints);
+            }
+            assert(std::abs(raw(rig::LeftArm)[3]-45.f)<.0001f);
+            assert(std::abs(leg.live[3]-37.f)<.0001f);
+            for (int i=6;i<9;++i)
+                assert(leg.live[i]==(early?1.f/4096.f:float(i-5)/16384.f));
+            // Physics Pro ends its inner drawing scope first.
+            for (int i=6;i<9;++i) leg.rest[i]=leg.live[i]=1.f;
+        }
+        assert(leg.live==old.live && leg.rest==old.rest);
+        physics=false;
+        unchanged();
+    }
+
     for (unsigned mask:{3u,2u,1u,0u}) {
         render.mClientInstance.view=(mask%2)?2:1;
         receipt=publish();

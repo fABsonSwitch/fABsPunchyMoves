@@ -75,6 +75,42 @@ static void checkRig(Input const& input) {
     t=input;t[idx(r::LeftLeg)].live[6]=0.f;
     auto masked=r::solve(t,23,pose,true);
     assert(masked.write[r::LeftLeg] && masked.target[r::LeftLeg][6]==0);
+    // A fully replaced leg retains its hidden scales without invalidating
+    // the player rig or shrinking the pivot offset used for cloth pins.
+    for (auto leg:{r::LeftLeg,r::RightLeg}) {
+        auto adjusted=pose;
+        adjusted.set(slot(leg==r::LeftLeg?Bone::LeftLeg:Bone::RightLeg,Component::Position),{2.,3.,1.});
+        auto plain=r::solve(input,23,adjusted,false);
+        for (bool early:{false,true}) {
+            t=input;
+            auto& node=t[idx(leg)];
+            for (int j=6;j<9;++j) {
+                if (early) node.rest[j]=1.f/4096.f;
+                node.live[j]=(early?1.f/4096.f:1.f/16384.f)*float(j-5);
+            }
+            if (early) invalid(t);
+            r::normalizeLegRest(node);
+            auto solved=r::solve(t,23,adjusted,false);
+            assert(solved.layout.kind==kind && solved.write[leg]);
+            assert(solved.target[r::RightArm]==plain.target[r::RightArm]);
+            assert(solved.target[r::RightItem]==plain.target[r::RightItem]);
+            auto refresh=plain.target[leg];
+            r::preserveMasks(leg,node.live,refresh);
+            for (int j=0;j<9;++j) {
+                auto channelValue=j<6?plain.target[leg][j]:node.live[j];
+                assert(solved.target[leg][j]==channelValue && refresh[j]==channelValue);
+            }
+        }
+    }
+    for (auto part:{r::LeftArm,r::RightLeg,r::Body}) {
+        t=input;
+        auto& node=t[idx(part)];
+        for (int j=6;j<9;++j) node.rest[j]=node.live[j]=1.f/4096.f;
+        if (part==r::RightLeg) node.rest[8]=1.f;
+        r::normalizeLegRest(node);
+        invalid(t);
+    }
+
     Pose bad=pose;
     bad.set(slot(Bone::Body,Component::Scale),{1,0,1});
     assert(!r::solve(input,23,bad,false).write.any());

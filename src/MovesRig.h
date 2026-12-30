@@ -39,6 +39,26 @@ inline bool same(std::string_view a, std::string_view b) {
     }
     return true;
 }
+// Physics Pro can hide a replaced leg before controller evaluation by
+// shrinking its rest and live scales. Normalize only our private copy of
+// the rest scale. The original masked scale belongs to the cloth renderer.
+inline constexpr float legMask=1.f/4096.f;
+inline bool hiddenLegScale(Raw const& v) {
+    return std::abs(v[6])<=32.f*legMask && std::abs(v[7])<=32.f*legMask &&
+           std::abs(v[8])<=32.f*legMask;
+}
+inline void normalizeLegRest(Node& n) {
+    if (n.rest[6]!=legMask || n.rest[7]!=legMask || n.rest[8]!=legMask ||
+        !hiddenLegScale(n.live) || !(same(n.name,names[LeftLeg]) || same(n.name,names[RightLeg]))) return;
+    n.rest[6]=n.rest[7]=n.rest[8]=1.f;
+}
+inline void preserveMasks(Part part,Raw const& live,Raw& target) {
+    // A late cloth draw uses 1/16384 of the live scale and requires its
+    // exact original bits when restoring the limb after its draw.
+    bool leg=(part==LeftLeg || part==RightLeg || part==LeftShin || part==RightShin) && hiddenLegScale(live);
+    for (size_t i=6;i<9;++i) if (leg || std::abs(live[i])<1.e-5f) target[i]=live[i];
+}
+
 inline int parent(Part part,Kind kind) {
     switch (part) {
     case Root: return -1;
@@ -178,7 +198,7 @@ inline Result solveHands(std::span<Node const> input,int hierarchy,Pose const& p
         auto target=encode(value);
         auto const& before=node(part).live;
         // Preserve downstream hide masks, including a mask applied first.
-        for (size_t i=6;i<9;++i) if (std::abs(before[i])<1.e-5f) target[i]=before[i];
+        preserveMasks(part,before,target);
         r.target[part]=target;
         r.write.set(part);
     };
