@@ -191,7 +191,8 @@ struct ItemDriver {
             }
         }
     }
-    Pose tick(Bundle const& b,Sample const& s,Sample const& prev,ControllerState& state,Pose base,bool first) {
+    Pose tick(Bundle const& b,Sample const& s,Sample const& prev,ControllerState& state,Pose base,bool first,
+              bool passenger=false) {
         equipment.begin(b,s,prev,first,state);
         bool change=!first && (s.item!=prev.item || s.group!=prev.group || s.left!=prev.left);
         if (first || change || s.occupied!=prev.occupied || (s.group=="CROSSBOW" && s.charged!=prev.charged))
@@ -229,10 +230,13 @@ struct ItemDriver {
         bool ambientPose=greetings.current() || !state.ambient.empty();
         if (!allowHeld) heldWeight=0.;
         else heldWeight=std::clamp(heldWeight+dt*(ambientPose && s.group!="CROSSBOW"?-6.:8.),0.,1.);
-        auto pose=held.update(base,dt,state.motion);
+        std::optional<Pose> seat;
+        if (passenger) seat=base;
+        auto seated=passenger?&*seat:nullptr;
+        auto pose=held.update(base,dt,state.motion,{},seated);
         base=mix(base,pose,smoother(heldWeight));
         surface.apply(b,base);
-        base=applyActions(state,base,s.flying || s.gliding);
+        base=applyActions(state,base,s.flying || s.gliding,seated);
         base=equipment.worn(base,state.motion);
         state.equipment=equipment.active();
         state.held=heldWeight>0.?name(held.current()):std::string_view{};
@@ -247,7 +251,7 @@ struct ItemDriver {
             }
         }
     }
-    Pose applyActions(ControllerState& state,Pose base,bool flight=false) {
+    Pose applyActions(ControllerState& state,Pose base,bool flight=false,Pose const* seat=nullptr) {
         auto clip=actions.current();
         double step=dt;
         // Java controls the lifespan of a layer independently of the file's
@@ -259,7 +263,7 @@ struct ItemDriver {
             step=std::clamp(length(*clip)-actions.time()-1.e-7,0.,dt);
         if (clip && sustained.empty() && clip->loop!=Loop::Once && actions.time()+dt>=length(*clip))
             actions.stop(Priority::Item,.12);
-        auto action=actions.update(base,step,state.motion);
+        auto action=actions.update(base,step,state.motion,{},seat);
         if (flight && swing) {
             // Keep flight's bank, head compensation and legs throughout
             // the swing, including the final transition back to idle.
@@ -329,7 +333,8 @@ class Controller {
             status.balance=status.statusIdle=status.biome=status.shiver=status.ambient={};
             traversing=exclusive;
         }
-        current=exclusive?items.traversal(b,s,last,status,base):items.tick(b,s,last,status,base,first || changed);
+        current=exclusive?items.traversal(b,s,last,status,base):items.tick(b,s,last,status,base,first || changed,
+                        driver.mode==Mode::Sit || driver.mode==Mode::Ride);
         driver.cart.protect(base,current);
         greeting.start=greeting.finish;
         greeting.finish=items.greetings.greetingClock(current);

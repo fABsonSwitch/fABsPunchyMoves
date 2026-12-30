@@ -471,6 +471,43 @@ int main() {
                       unmodified.get(Bone::Root,Component::Position)[2]-3.)<1.e-6);
             for (auto const& input:inputs) CHECK(r::solve(input,23,drawing,false).write.any());
         }
+        // Fluid & Foolish at tick 52. The rod's waist channel does not
+        // own the left arm. Its right arm translation is relative to the seat.
+        for (bool fishing:{false,true}) {
+            Controller player;
+            Sample event;
+            event.riding="minecraft:minecart";event.vehicleActor=387;
+            event.yaw=event.bodyYaw=159.994f;event.pitch=11.9974;event.grounded=false;
+            if (fishing) {
+                event.item="minecraft:fishing_rod";event.group="FISHING_ROD";
+                event.equipment.main=909;event.equipment.mainGroup=event.group;
+            }
+            Pose rawPose;
+            for (int t=1;t<=52;++t) {
+                event.tick=t;
+                rawPose=player.pose(bundle,event,1.f);
+            }
+            auto seatGrip=player.cartFrame();
+            CHECK(seatGrip.hands==(fishing?2u:3u));
+            seatGrip.apply(rawPose,1.f);
+            for (bool epic:{false,true}) {
+                auto nodes=fixtures::skeleton(epic?75:22);
+                auto solved=r::solve(nodes,23,rawPose,false);
+                auto at=[&](r::Part i) {
+                    return r::read(solved.write[i]?solved.target[i]:nodes.at(solved.layout.index[i]).live);
+                };
+                auto torso=r::chain(r::chain(at(r::Root),at(r::Waist)),at(r::Body));
+                for (bool right:{false,true}) {
+                    auto wrist=r::chain(torso,at(right?r::RightArm:r::LeftArm));
+                    if (epic) wrist=r::chain(wrist,at(right?r::RightForearm:r::LeftForearm));
+                    auto center=r::chain(wrist,{{epic?0.:(right?-1.:1.),epic?5.49683:10.,0.}});
+                    auto expected=!right?Vector{9.28205,4.44333,-5.94136}:
+                        fishing?Vector{-8.62107,-1.42354,1.33402}:Vector{-6.05872,5.62226,-6.65896};
+                    for (size_t i=0;i<3;++i) CHECK(std::abs(center.pos[i]-expected[i])<.0001);
+                }
+            }
+        }
+
         riding.riding.clear(); ++riding.tick;
         rider.pose(bundle,riding,1.f);
         CHECK(rider.cartFrame().weight==0.f && rider.cartFrame().before==0.f);

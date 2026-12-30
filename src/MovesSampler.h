@@ -57,6 +57,7 @@ struct Pose {
     std::array<Vector, slots> value{};
     std::bitset<slots> authored{};
     HeadAim aim;
+    double cartGrip{};
     Pose() {
         for (size_t i = 2; i < slots; i += 3) value[i] = {1, 1, 1};
     }

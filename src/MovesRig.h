@@ -204,6 +204,19 @@ inline Result solveHands(std::span<Node const> input,int hierarchy,Pose const& p
                 auto angles=pose.aim.apply(pose.get(Bone::Head,Component::Rotation),raw[3],raw[4]);
                 target.rot=rotation::multiply(rest(p).rot,rotation::quat(angles));
             }
+            if (layout.kind==Kind::Epic && p!=Head && pose.cartGrip>0.) {
+                // Java's classic arm turns at (5,2,0) but its fist is
+                // centered one pixel farther out. The articulated mesh
+                // turns at its own center, with the bottom at model Y=12.
+                // Preserve the Java fist center without changing joint lengths.
+                double side=p==RightArm?-1.:1.;
+                auto anchor=rest(p).pos;
+                Vector shift{5.*side-anchor[0],2.-anchor[1],-anchor[2]};
+                Vector local{side,anchor[1]-2.,0.};
+                for (size_t k=0;k<3;++k) local[k]*=target.scale[k];
+                auto delta=rotation::transform(target.rot,local);
+                for (size_t k=0;k<3;++k) target.pos[k]+=pose.cartGrip*(shift[k]+delta[k]);
+            }
             if (!relative(upperPose,target)) return {};
             write(p,target);
         }

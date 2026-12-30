@@ -317,6 +317,7 @@ struct CartGrip {
         float partial=std::clamp(alpha,0.f,1.f);
         float w=before+(weight-before)*partial;
         double amount=smoother(w);
+        p.cartGrip=amount;
         auto i=slot(Bone::Root,Component::Position);
         auto seat=p.value[i];
         seat[2]+=3.*amount;

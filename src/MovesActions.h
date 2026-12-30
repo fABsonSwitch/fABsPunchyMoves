@@ -63,7 +63,8 @@ struct Action {
     bool ready(double elapsed) const {
         return clip && (holdLast || elapsed >= retrigger * length(*clip));
     }
-    Pose compose(Pose const& base, double elapsed, Motion motion = Motion::Standing) const {
+    Pose compose(Pose const& base, double elapsed, Motion motion = Motion::Standing,
+                 Pose const* seat=nullptr) const {
         if (!clip) return base;
         auto top = sample(*clip, elapsed, holdLast, reverse, greeting);
         // Overrides replace complete bone tracks before inheriting the waist.
@@ -80,6 +81,43 @@ struct Action {
             overlay(top, extra, Mode::Additive, o.mask);
         }
         Pose target = base;
+        if (seat) {
+            // The action layer runs on the captured seated pose. Rotations
+            // on arms are absolute. A waist track alone may not take the
+            // opposite hand off a vehicle, nor move the root or legs.
+            auto direct=[&](size_t index) {
+                auto written=[&](Clip const* source) {
+                    if (source) for (auto const& track:source->tracks)
+                        if (track.bone==boneNames[index]) return true;
+                    return false;
+                };
+                if (written(clip)) return true;
+                for (auto const& part:overlays) if (part.mask[index] && written(part.clip)) return true;
+                return false;
+            };
+            for (Bone bone:{Bone::Body,Bone::Head,Bone::LeftArm,Bone::RightArm,Bone::LeftItem,Bone::RightItem}) {
+                bool arm=bone==Bone::LeftArm || bone==Bone::RightArm;
+                if (arm && !direct(size_t(bone))) continue;
+                auto i=slot(bone,Component::Position);
+                if (!(top.authored[i] || top.authored[i+1] || top.authored[i+2])) continue;
+                if (bone==Bone::LeftItem || bone==Bone::RightItem) {
+                    for (unsigned k=0;k<3;++k) if (top.authored[i+k]) target.set(i+k,top.value[i+k]);
+                    continue;
+                }
+                auto position=seat->value[i],scale=seat->value[i+2];
+                for (unsigned j=0;j<3;++j) {
+                    position[j]+=top.value[i][j];
+                    scale[j]*=top.value[i+2][j];
+                }
+                auto angles=top.value[i+1];
+                if (!arm) angles=rotation::angles(rotation::multiply(rotation::quat(seat->value[i+1]),
+                                                                       rotation::quat(angles)));
+                target.set(i,position);
+                target.set(i+1,angles);
+                target.set(i+2,scale);
+            }
+            return target;
+        }
         for (size_t i = 0; i < slots; ++i) {
             if (!top.authored[i]) continue;
             auto bone = Bone(i/3);

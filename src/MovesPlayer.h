@@ -221,7 +221,7 @@ public:
         return true;
     }
     Pose update(Pose const& base, double seconds, Motion motion = Motion::Standing,
-                EmoteContext const& context = {}) {
+                EmoteContext const& context = {},Pose const* seat=nullptr) {
         lastFade={};
         if (owner==Priority::Foreign) return base;
         if (!std::isfinite(seconds) || seconds<0) seconds=0;
@@ -246,7 +246,7 @@ public:
                 }
             } else if (active.finished(time())) {
                 carryTime=time()-end;
-                if (active.fade>0.) carry.capture(active.compose(base,end,motion),1./active.fade);
+                if (active.fade>0.) carry.capture(active.compose(base,end,motion,seat),1./active.fade);
                 clear();
             }
         }
@@ -267,7 +267,7 @@ public:
             if (current()->loop!=Loop::Repeat) weight*=smoother((length(*current())-time())*3.);
             addOneShot(output,delta,weight);
         } else for (auto const& s:stages) {
-            Pose target=s.action.compose(base,s.age,motion);
+            Pose target=s.action.compose(base,s.age,motion,seat);
             output=mix(output,target,s.fade>0. ? smooth(s.age/s.fade) : 1.);
         }
         displayed=carry.apply(output,carryTime);
