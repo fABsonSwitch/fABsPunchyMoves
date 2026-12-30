@@ -15,6 +15,8 @@ Third-person player animations, emotes and a shoulder camera for Minecraft Bedro
 | F5 | Return control to the normal perspective switch |
 | F8 | Open ModMenuBE, if installed |
 
+On first use, a seven-step guide opens after two seconds of uninterrupted play outside combat. Use the arrow keys, click the progress bar or choose Skip guide. To open it again, press Insert and choose Replay tutorial in Camera. Shortcuts opens the Moves settings in ModMenuBE when available.
+
 The wheel offers Hello, Hello Both Arms, Static and Shuuba Dance. Direct emote shortcuts start unbound. ModMenuBE lets you assign them and change the other Moves shortcuts. Settings stay in `config/moves.json` inside the mod folder.
 
 On upgrade, Moves replaces M with Home and L with Insert so maps and Lamium can keep their shortcuts. Other bindings and camera adjustments stay saved.

@@ -32,6 +32,7 @@
 
 namespace punchy_moves {
 namespace {
+editor::GuideTimer guide;
 struct Poses {
     std::uint64_t actor{};
     int tick{},dimension{},main{-1},off{-1};
@@ -124,6 +125,7 @@ void clear() {
     face::reset();
     emotes::reset();
     editor::reset();
+    guide.ready=0;
 }
 void keyInput(ll::event::KeyInputEvent& e) {
     if (!running) return;
@@ -195,8 +197,9 @@ bool keyboardLook(::IOptionRegistry const& options) {
     return layout && layout->mKeyboardType==::KeyboardType::FullKeyboard;
 }
 void advance(LocalPlayer& player) {
-    std::lock_guard guard(simulation);
+    std::unique_lock guard(simulation);
     if (!running || !pack) return;
+    editor::ExitAction action;
     auto slot=unsigned(player.getClientSubId());
     if (slot>=slots) return;
     auto cfg=settings::read();
@@ -216,11 +219,17 @@ void advance(LocalPlayer& player) {
             cfg=settings::read();
         }
         editor::Shortcuts shortcuts;
-        if ((bits & (1u<<settings::Edit)) || editor::visible())
+        bool eligible=!guide.shown && !cfg->tutorialSeenV1 && focus && player.mLevel && !bits &&
+            !editor::visible() && !emotes::visible() && camera::cameraKeysAvailable() &&
+            !pack->compat.at("emotes").at("entries").empty();
+        bool intro=guide.due(eligible,eligible?std::uint64_t(player.getRuntimeID().rawID):0,int(player.mTickCount));
+        bool entering=intro || (bits & (1u<<settings::Edit));
+        if (entering)
             for (std::size_t i=0;i<settings::Count;++i) shortcuts.push_back({settings::labels[i],cfg->keys[i]});
-        editor::tick(player,cfg->camera,usable,shortcuts);
-        if (auto saved=editor::take()) {
-            settings::update(*saved);
+        editor::tick(player,cfg->camera,usable,shortcuts,intro,entering && settings::controlsAvailable());
+        if (intro && editor::visible()) guide.shown=true;
+        if (auto saved=editor::take(&action)) {
+            settings::update(*saved,action.tutorialSeen);
             cfg=settings::read();
         }
         preview=editor::preview();
@@ -273,6 +282,11 @@ void advance(LocalPlayer& player) {
         ll::mod::NativeMod::current()->getLogger().debug(
             "Body frames stock={} jointed={} unsupported={} foreign={} sockets={} preserved={} emote={}",
             stat.stock,stat.epic,stat.rejected,stat.foreign,stat.socketWrites,stat.socketPasses,s.emote);
+    }
+    // The dialog has left the stack. Call a foreign UI only after releasing the simulation lock.
+    if (action.openControls && usable && !client.isLeavingGame() && !camera::foreignEditor()) {
+        guard.unlock();
+        if (!settings::openControls()) cameraNotice(client,"Open Punchy Moves in ModMenuBE to change shortcuts.");
     }
 }
 LL_TYPE_INSTANCE_HOOK(PlayerTick,ll::memory::HookPriority::Normal,LocalPlayer,&LocalPlayer::$normalTick,void) {

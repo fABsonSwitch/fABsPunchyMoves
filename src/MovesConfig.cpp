@@ -3,6 +3,7 @@
 #include <Windows.h>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <fstream>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -50,6 +51,7 @@ Config decode(Json const& doc) {
     if (!doc.is_object()) throw std::invalid_argument("Invalid settings");
     Config c;
     c.enabled=doc.value("enabled",true);
+    c.tutorialSeenV1=doc.value("tutorialSeenV1",false);
     for (auto const& s:switches) c.camera.*s.member=doc.value(s.id,c.camera.*s.member);
     for (auto const& r:sliders) c.camera.*r.member=doc.value(r.id,c.camera.*r.member);
     clamp(c.camera);
@@ -63,6 +65,7 @@ void write() {
     auto c=current.load();
     auto next=document;
     next["enabled"]=c->enabled;
+    next["tutorialSeenV1"]=c->tutorialSeenV1;
     for (auto const& s:switches) next[s.id]=c->camera.*s.member;
     for (auto const& r:sliders) next[r.id]=c->camera.*r.member;
     for (std::size_t i=0;i<Count;++i) next[names[i]]=c->keys[i];
@@ -113,6 +116,7 @@ struct Api {
     int (*setExternalScreen)(Text,Action,void*);
     int (*setMetadata)(Text,Text);
     int (*unregister)(Text);
+    int (*openMenu)(Text,int);
 };
 struct Menu {
     HMODULE dll{};
@@ -120,12 +124,16 @@ struct Menu {
         if (!GetModuleHandleExW(0,L"ModMenuBE.dll",&dll)) return nullptr;
         auto query=reinterpret_cast<Api const*(*)(uint32_t)>(GetProcAddress(dll,"ModMenu_GetApi"));
         auto api=query?query(1):nullptr;
-        return api && api->version && api->size>=sizeof(Api) && api->unregister ? api : nullptr;
+        return api && api->version && api->size>=offsetof(Api,openMenu) && api->unregister ? api : nullptr;
     }
     ~Menu() { if (dll) FreeLibrary(dll); }
 };
 constexpr Text id="fABsPunchyMoves";
-bool registered{};
+std::atomic_bool registered{};
+bool controls(Api const* api,bool open) {
+    return registered && api && api->size>=sizeof(Api) && api->openMenu &&
+        (!open || api->openMenu(id,1)!=0);
+}
 struct Options {
     std::array<std::size_t,Count> indexes{};
     std::vector<int> codes;
@@ -206,8 +214,20 @@ bool configure(Api const& api) {
 } // namespace
 
 std::shared_ptr<Config const> read() { return current.load(); }
-void update(camera::Settings const& value) {
-    change([&](Config& c){c.camera=value;clamp(c.camera);},true);
+void update(camera::Settings const& value,bool tutorialSeen) {
+    change([&](Config& c) {
+        c.camera=value;
+        clamp(c.camera);
+        c.tutorialSeenV1|=tutorialSeen;
+    },true);
+}
+bool controlsAvailable() {
+    Menu menu;
+    return controls(menu.get(),false);
+}
+bool openControls() {
+    Menu menu;
+    return controls(menu.get(),true);
 }
 bool start(std::filesystem::path const& dir) {
     try {

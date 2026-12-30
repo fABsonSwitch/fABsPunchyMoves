@@ -47,7 +47,7 @@ inline bool manualPerspective(std::atomic_uint& pending,bool repeated) {
     return true;
 }
 struct Config {
-    bool enabled{true};
+    bool enabled{true},tutorialSeenV1{};
     camera::Settings camera;
     static constexpr int shoulderDefault=0x24, editorDefault=0x2d; // Home, Insert
     std::array<int,Count> keys{shoulderDefault,editorDefault,'0','U',0,0,0,0};
@@ -81,5 +81,7 @@ struct Config {
 bool start(std::filesystem::path const& dir);
 bool stop();
 std::shared_ptr<Config const> read();
-void update(camera::Settings const& value);
+void update(camera::Settings const& value,bool tutorialSeen=false);
+bool controlsAvailable();
+bool openControls();
 } // namespace punchy_moves::settings

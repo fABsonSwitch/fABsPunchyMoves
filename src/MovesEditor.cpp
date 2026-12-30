@@ -112,7 +112,39 @@ constexpr std::array<Feature,8> features{{
 }};
 constexpr std::array<char const*,3> pages{"Camera","Features","Shortcuts"};
 enum class Page { Camera,Features,Shortcuts };
-enum class Control { None,Close,Navigation,Enabled,Slider,Feature,Reset,Done,Scroll };
+enum class Control {
+    None,Close,Navigation,Enabled,Slider,Feature,Reset,Done,Scroll,Replay,Bindings,Step,Follow
+};
+struct Lesson {
+    char const* area;
+    char const* title;
+    char const* first;
+    char const* second;
+    char const* link{};
+};
+constexpr std::array<Lesson,7> guide{{
+    {"Quick guide","Welcome to Punchy Moves",
+     "Take a tour of the camera, emotes and controls.",
+     "Use Next or the arrow keys. Replay the guide from Camera."},
+    {"Camera","Your third-person camera",
+     "Use the shoulder camera or orbit your character.",
+     "Keep moving with WASD. Press the orbit key again to stop."},
+    {"Emotes","Emotes at your fingertips",
+     "Pick an emote on the wheel or click the centre X to close it.",
+     "Your animation pack supplies the emotes. Each shows its shortcut."},
+    {"Settings","Your settings panel",
+     "Choose Camera, Features or Shortcuts on the left.",
+     "Opening settings leaves your camera choice intact.","Open the settings"},
+    {"Camera settings","How the camera behaves",
+     "Switch on Custom Camera in the Camera tab.",
+     "Use Features for fences, ladders, flight, nearby blocks and aim.","Open the Camera tab"},
+    {"Camera settings","Find your framing",
+     "Adjust horizontal position, height, depth and field of view.",
+     "Scroll for rotation. Drag a slider for a clear preview.","Open the Camera tab"},
+    {"Shortcuts","Make the keys yours",
+     "Check your bindings under Shortcuts. Change them in ModMenuBE.",
+     "To see this guide again, choose Replay tutorial in Camera.","Open the Shortcuts tab"}
+}};
 struct Hit { Control control{}; int number{}; };
 struct Shape {
     int w{},h{},l{},t{},r{},b{},split{},cx{},cy{},cw{};
@@ -120,6 +152,17 @@ struct Shape {
     Rect cross() const { return {r-29,t+5,24,22}; }
     Rect nav(int n) const { return {l+6,t+61+n*34,split-l-12,30}; }
     Rect enabled() const { return {cx,cy,cw,40}; }
+    Rect replay() const { return {cx+cw-142,t+36,142,23}; }
+    Rect bindings() const { return {cx,cy+154,cw,26}; }
+    Rect segment(int n) const {
+        int width=r-l-24;
+        int start=width*n/7;
+        return {l+12+start,t+38,width*(n+1)/7-start-4,14};
+    }
+    Rect skip() const { return {l+12,b-36,104,26}; }
+    Rect back() const { return {r-208,b-36,92,26}; }
+    Rect next() const { return {r-104,b-36,92,26}; }
+    Rect follow() const { return {(l+r)/2-114,b-74,228,26}; }
     Rect slider(int n) const { return {cx,cy+44+36*n,cw-14,34}; }
     Rect feature(int n) const { return {cx,cy+46*n,cw-14,42}; }
     Rect reset() const { return {l+6,b-32,split-l-12,26}; }
@@ -141,15 +184,38 @@ struct Panel {
     bool scrolling{},close{},discard{},ready{};
     Hit focus{};
     std::optional<bool> enabledChange;
-    void build(Settings const& input,Shortcuts const& bindings) {
+    int step{-1};
+    bool linked{},replaying{},hasControls{};
+    ExitAction action;
+    bool inGuide() const { return step>=0 && !linked; }
+    void showGuide(bool replay) {
+        step=0;
+        linked=false;
+        replaying=replay;
+        focus={};
+        release();
+    }
+    void dismiss() {
+        release();
+        focus={};
+        if (linked) { linked=false; return; }
+        if (inGuide()) {
+            action.tutorialSeen=true;
+            step=-1;
+            if (replaying) { page=Page::Camera; return; }
+        }
+        close=true;
+    }
+    void build(Settings const& input,Shortcuts const& bindings,bool controls=false) {
         *this=Panel{};
+        hasControls=controls;
         settings=input;
         for (auto& axis:axes) {
             auto& v=settings.*axis.value;
             v=std::isfinite(v)?std::clamp(v,axis.lo,axis.hi):Settings{}.*axis.value;
         }
         shortcuts=bindings;
-        for (auto const& action:shortcuts) labels.push_back(keyName(action.key));
+        for (auto const& shortcut:shortcuts) labels.push_back(keyName(shortcut.key));
     }
     int start() const { return offset[size_t(page)]; }
     int maximum() const {
@@ -183,19 +249,30 @@ struct Panel {
         return {track.x,track.y+(track.h-h)*start()/std::max(1,maximum()),track.w,h};
     }
     void scrollBy(int delta) {
-        if (!ready || close || drag>=0 || scrolling) return;
+        if (!ready || close || inGuide() || drag>=0 || scrolling) return;
         offset[size_t(page)]=std::clamp(start()+delta,0,maximum());
         focus={};
     }
     Hit hit(float px,float py) const {
         if (!ready || close) return {};
         if (a.cross().contains(px,py)) return {Control::Close};
+        if (inGuide()) {
+            if (a.skip().contains(px,py)) return {Control::Close};
+            if (step>0 && a.back().contains(px,py)) return {Control::Step,step-1};
+            if (a.next().contains(px,py)) return {Control::Step,step+1};
+            if (guide[step].link && a.follow().contains(px,py)) return {Control::Follow};
+            for (int i=0;i<int(guide.size());++i)
+                if (a.segment(i).contains(px,py)) return {Control::Step,i};
+            return {};
+        }
+        if (page==Page::Shortcuts && hasControls && a.bindings().contains(px,py)) return {Control::Bindings};
         if (a.done().contains(px,py)) return {Control::Done};
         if (a.reset().contains(px,py)) return {Control::Reset};
         for (int i=0;i<3;++i) if (a.nav(i).contains(px,py)) return {Control::Navigation,i};
         if (maximum() && a.track(page).contains(px,py)) return {Control::Scroll};
         if (page==Page::Camera) {
             if (a.enabled().contains(px,py)) return {Control::Enabled};
+            if (a.replay().contains(px,py)) return {Control::Replay};
             for (int i=0;i<4;++i) if (a.slider(i).contains(px,py)) return {Control::Slider,start()+i};
         }
         if (page==Page::Features)
@@ -221,7 +298,22 @@ struct Panel {
         focus=target;
         int n=target.number;
         switch (target.control) {
-        case Control::Close: case Control::Done: close=true; break;
+        case Control::Close: case Control::Done: dismiss(); break;
+        case Control::Step:
+            if (n>=int(guide.size())) dismiss();
+            else { step=std::max(0,n); focus={}; }
+            break;
+        case Control::Follow:
+            page=step==6?Page::Shortcuts:Page::Camera;
+            linked=true;
+            focus={};
+            break;
+        case Control::Replay: showGuide(!linked || replaying); break;
+        case Control::Bindings:
+            action.openControls=hasControls;
+            action.tutorialSeen|=linked;
+            close=true;
+            break;
         case Control::Navigation: page=Page(n); break;
         case Control::Enabled: settings.enabled=!settings.enabled; enabledChange=settings.enabled; break;
         case Control::Feature: {
@@ -254,6 +346,12 @@ struct Panel {
     }
     void navigate(int code) {
         if (!ready || mouseButton || close) return;
+        if (inGuide()) {
+            if (code==37) activate({Control::Step,step-1},0);
+            if (code==39 || code==13 || code==32) activate({Control::Step,step+1},0);
+            if (code==9 && guide[step].link) activate({Control::Follow},0);
+            return;
+        }
         auto control=focus.control;
         int n=focus.number;
         if (code==13 || code==32) { activate(focus,0); return; }
@@ -275,7 +373,12 @@ struct Panel {
         }
         if (code!=38 && code!=40) return;
         int dir=code==38?-1:1;
-        if (page==Page::Shortcuts) { scrollBy(dir); return; }
+        if (page==Page::Shortcuts) {
+            if (hasControls && dir>0 && start()==maximum()) focus={Control::Bindings};
+            else scrollBy(dir);
+            return;
+        }
+        if (page==Page::Camera && dir<0 && control==Control::Enabled) { focus={Control::Replay}; return; }
         bool camera=page==Page::Camera;
         if (camera && control==Control::Enabled) n=dir>0?0:-1;
         else if (control==Control::Slider || control==Control::Feature) n+=dir;
@@ -321,7 +424,7 @@ struct Panel {
         if (drag>=0) { slider(drag,true); return; }
         auto button=[&](Rect r,char const* text,bool primary,bool hot) {
             raised(c,r,primary || hot);
-            c.text(r.x,r.y+(r.h-9)/2-1,r.w,text,outline);
+            c.text(r.x,r.y+(r.h-9)/2-1,r.w,fit(c,text,r.w-6,true),outline);
         };
         auto toggle=[&](Rect r,bool enabled,std::string const& label,std::string const& hint,bool hot) {
             auto [l,t,w,h]=r;
@@ -347,6 +450,48 @@ struct Panel {
         c.fill({a.split+1,a.t+33,1,h-34},rim);
         c.text(a.l,a.t+12,w,"Punchy Moves",outline);
         button(a.cross(),"X",false,active(a.cross(),Control::Close));
+        if (inGuide()) {
+            auto& lesson=guide[step];
+            int left=a.l+16,span=w-32;
+            c.fill({a.l+1,a.t+33,w-2,h-34},pane);
+            for (int i=0;i<int(guide.size());++i) {
+                auto segment=a.segment(i);
+                c.fill({segment.x,segment.y+4,segment.w,6},segment.contains(x,y)?white:i<=step?yellow:groove);
+            }
+            c.text(left,a.t+62,span,lesson.area,yellow,-1);
+            c.text(left,a.t+62,span,"Step "+std::to_string(step+1)+" of 7",muted,1);
+            c.text(left,a.t+85,span,lesson.title,white,-1);
+            int line=a.t+107;
+            auto paragraph=[&](std::string value) {
+                while (c.width(value)>span) {
+                    auto at=fit(c,value,span,false).rfind(' ');
+                    if (at==std::string::npos) break;
+                    c.text(left,line,span,value.substr(0,at),muted,-1);
+                    line+=18;
+                    value.erase(0,at+1);
+                }
+                c.text(left,line,span,fit(c,value,span,true),muted,-1);
+                line+=18;
+            };
+            paragraph(lesson.first);
+            paragraph(lesson.second);
+            auto binding=[&](int which,char const* label) {
+                c.text(left,line,span,label,white,-1);
+                c.text(left,line,span,which<int(labels.size())?labels[which]:"Unbound",yellow,1);
+                line+=18;
+            };
+            if (step==1) {
+                binding(0,"Camera on or off");
+                binding(2,"Orbit around you");
+            }
+            if (step==2) binding(3,"Emote wheel");
+            if (step==3) binding(1,"Settings panel");
+            if (lesson.link) button(a.follow(),lesson.link,false,a.follow().contains(x,y));
+            button(a.skip(),"Skip guide",false,a.skip().contains(x,y));
+            if (step) button(a.back(),"Back",false,a.back().contains(x,y));
+            button(a.next(),step==6?"Finish":"Next",true,a.next().contains(x,y));
+            return;
+        }
         c.text(a.l+10,a.t+45,a.split-a.l-20,"Settings",0xffbdbdbd,-1);
         c.text(a.cx,a.t+46,a.cw,pages[int(page)],white,-1);
         c.fill({a.cx,a.t+61,a.cw,1},groove);
@@ -360,6 +505,7 @@ struct Panel {
         }
         if (page==Page::Camera) {
             toggle(a.enabled(),settings.enabled,"Custom Camera","",active(a.enabled(),Control::Enabled));
+            button(a.replay(),"Replay tutorial",false,active(a.replay(),Control::Replay));
             for (int i=0;i<4;++i) slider(start()+i,false);
         } else if (page==Page::Features) {
             for (int i=0;i<4;++i) {
@@ -380,8 +526,11 @@ struct Panel {
                 c.fill({left,y0+1,cap,13},outline);
                 c.text(left,y0+4,cap,fit(c,labels[index],cap-6,true),yellow);
             }
-            c.text(a.cx,a.cy+157,a.cw,"F8 opens ModMenuBE.",yellow,-1);
-            c.text(a.cx,a.cy+170,a.cw,"Find Controls under Punchy Moves.",white,-1);
+            if (hasControls) button(a.bindings(),"Open ModMenuBE controls",false,active(a.bindings(),Control::Bindings));
+            else {
+                c.text(a.cx,a.cy+157,a.cw,"Change keys in moves.json",yellow,-1);
+                c.text(a.cx,a.cy+170,a.cw,"or use ModMenuBE.",white,-1);
+            }
         }
         if (maximum()) {
             c.fill(a.track(page),0xff2b2c2d);
@@ -396,11 +545,13 @@ std::mutex lock;
 Panel panel;
 std::optional<Settings> pending;
 std::optional<bool> pendingEnable;
+ExitAction pendingAction;
 std::atomic_bool requested{},editorDown{},opened{},foreground{};
 void finish(bool closed) {
     if (closed && panel.close && !panel.discard) {
         pending=panel.settings;
         pendingEnable=panel.enabledChange;
+        pendingAction=panel.action;
     }
     panel={}; opened=false; foreground=false;
 }
@@ -412,7 +563,7 @@ void reset() {
     requested=false; editorDown=false;
     std::lock_guard hold(lock);
     if (visible()) panel.cancel();
-    pending.reset(); pendingEnable.reset();
+    pending.reset(); pendingEnable.reset(); pendingAction={};
 }
 bool key(int code,bool down,int editorKey) {
     bool toggle=editorKey>0 && code==editorKey && code!='P' && code!=0x77;
@@ -420,7 +571,7 @@ bool key(int code,bool down,int editorKey) {
     if (!opened.load() || !foreground.load()) return false;
     if (!down) return true;
     std::lock_guard hold(lock);
-    if (code==27 || (toggle && !repeated)) { panel.close=true; panel.release(); }
+    if (code==27 || (toggle && !repeated)) panel.dismiss();
     else if (!toggle) panel.navigate(code);
     return true;
 }
@@ -429,12 +580,14 @@ std::optional<Settings> preview() {
     if (visible() && foreground.load() && !panel.discard) return panel.settings;
     return {};
 }
-std::optional<Settings> take() {
+std::optional<Settings> take(ExitAction* action) {
     std::optional<Settings> result;
     std::optional<bool> signal;
     {
         std::lock_guard hold(lock);
         result=std::exchange(pending,{});
+        if (action) *action=pendingAction;
+        pendingAction={};
         signal=std::exchange(pendingEnable,{});
     }
     if (signal) camera::setEnabled(0,*signal);
@@ -564,7 +717,7 @@ bool remove() {
 }
 } // namespace
 
-void tick(LocalPlayer& player,Settings const& settings,bool enabled,Shortcuts const& shortcuts) {
+void tick(LocalPlayer& player,Settings const& settings,bool enabled,Shortcuts const& shortcuts,bool showGuide,bool controls) {
     if (unsigned(player.getClientSubId())!=0 || !installed.load()) return;
     if (!enabled || !player.isAlive()) { reset(); return; }
     IClientInstance& client=player.mClient;
@@ -579,13 +732,14 @@ void tick(LocalPlayer& player,Settings const& settings,bool enabled,Shortcuts co
         if (signal) camera::setEnabled(0,*signal);
         return;
     }
-    if (!requested.exchange(false) || visible()) return;
+    if ((!requested.exchange(false) && !showGuide) || visible()) return;
     if (!client.getMouseGrabbed() || !client.isInGameInputEnabled()) return;
     auto page=client.getSceneFactory().createCommonDialogInfoScreen("Punchy Moves","");
     if (!page) return;
     {
         std::lock_guard hold(lock);
-        panel.build(settings,shortcuts);
+        panel.build(settings,shortcuts,controls);
+        if (showGuide) panel.showGuide(false);
         closing=false; foreground=true;
         dialog=page.get(); opened=true;
     }

@@ -22,6 +22,7 @@ struct FakeHandle {
 struct MinecraftUIRenderContext {
     float w{},h{},textAlpha{};
     size_t count{};
+    bool replay{},controls{};
     FakeHandle mDebugTextFontHandle;
     float getTextAlpha() const {return textAlpha;}
     void setTextAlpha(float value) {textAlpha=value;}
@@ -38,6 +39,8 @@ struct MinecraftUIRenderContext {
             std::cerr<<"Overflow "<<label<<" "<<r.left<<"/"<<r.right<<" y="<<r.top<<"/"<<r.bottom<<" window "<<w<<"/"<<h<<"\n";
             std::exit(1);
         }
+        replay|=label=="Replay tutorial";
+        controls|=label=="Open ModMenuBE controls";
         ++count;
     }
 };
@@ -49,7 +52,7 @@ namespace {
 int main() {
     using namespace punchy_moves::editor;
     size_t cases{},labels{};
-    Shortcuts keys{{"Camera editor",0x2d},{"Shoulder camera",0x24},{"Free camera",'0'},{"Emote wheel",'U'},
+    Shortcuts keys{{"Shoulder camera",0x24},{"Camera editor",0x2d},{"Free camera",'0'},{"Emote wheel",'U'},
         {"Hello",0},{"Hello with both arms",0},{"Static",0},{"Shuuba Dance",0}};
     panel.build({},keys);
     for (auto width:{404,480,640,720,900})
@@ -68,6 +71,28 @@ int main() {
         assert(context.count>10);
         labels+=context.count;
         ++cases;
+        if (page==Page::Camera) {
+            assert(context.replay);
+            panel.showGuide(true);
+            for (int n=0;n<7;++n) {
+                context.count=0;
+                panel.step=n;
+                drawActual(context);
+                assert(context.getTextAlpha()==inherited && context.count>=9);
+                labels+=context.count;
+                ++cases;
+            }
+            panel.dismiss();
+        }
+        if (page==Page::Shortcuts) {
+            panel.hasControls=true;
+            context.count=0;
+            drawActual(context);
+            assert(context.getTextAlpha()==inherited && context.count>10 && context.controls);
+            labels+=context.count;
+            ++cases;
+            panel.hasControls=false;
+        }
     }
     finish(false);
     std::cout<<"PASS "<<cases<<" simulated canvas calls, "<<labels<<" text rectangles including measured and fallback widths\n";

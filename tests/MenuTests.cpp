@@ -87,6 +87,20 @@ void testMenu() {
            custom.keys[Hello]==0x2d && custom.camera.horizontal==.56f && !custom.camera.enabled);
     current.store(std::make_shared<Config>(decode(document)));
     assert(configure(callbacks()) && persist && registered);
+    assert(!old.tutorialSeenV1 && !read()->tutorialSeenV1 && !controls(nullptr,true));
+    auto provider=callbacks();
+    provider.openMenu=[](Text mod,int config)->int {
+        return std::string_view(mod)=="fABsPunchyMoves" && config==1;
+    };
+    provider.size=offsetof(Api,openMenu);
+    assert(!controls(&provider,true));
+    provider.size=sizeof(Api);
+    assert(controls(&provider,false) && controls(&provider,true));
+    provider.openMenu=[](Text,int)->int{return 0;};
+    assert(controls(&provider,false) && !controls(&provider,true));
+    provider.openMenu=nullptr;
+    assert(!controls(&provider,false));
+    change([](Config& c){c.tutorialSeenV1=true;});
     assert(categories.size()==4 && toggles.size()==10 && axes.size()==6 && keys.size()==8);
     assert(keys.at("helloKey").get()>0 && keys.at("danceKey").get()==0);
     keys.at("danceKey").set(keys.at("helloKey").get());
@@ -129,6 +143,7 @@ void testMenu() {
     in>>saved;
     auto restored=decode(saved);
     assert(saved.at("shoulderKey")==0x24 && saved.at("editorKey")==0x2d);
+    assert(restored.tutorialSeenV1);
     assert(saved.at("future").at("preserve")=="yes" && restored.keys==prior);
     for (auto const& option:switches) assert(restored.camera.*option.member==read()->camera.*option.member);
     for (auto const& axis:sliders) assert(restored.camera.*axis.member==read()->camera.*axis.member);
