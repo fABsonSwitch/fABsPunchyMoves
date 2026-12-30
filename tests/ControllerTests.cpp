@@ -106,7 +106,67 @@ int main() {
 
 
     {
-        // Fluid & Foolish dry crawl, Java 26.4 outer renderer included.
+        {
+        // Timelines and actor clocks pause, seek and rewind independently.
+        auto source=std::make_shared<Bundle const>(bundle);
+        host::SeenPlayers peersByView;
+        static host::Poses::Timeline sourceTime;
+        sourceTime={1099,5,.375f,true,false,[]() noexcept { return sourceTime; }};
+        int observed{};
+        auto advance=[&](int native) {
+            peersByView.advance(source,[&](auto collect) {
+                collect(43,431,0,native,[&](ReplicatedMotion& history) {
+                    ++observed;
+                    Sample s;
+                    s.actor=43;s.tick=sourceTime.active()?sourceTime.tick:native;
+                    s.forward=.1;
+                    history.tick=s.tick;
+                    return s;
+                });
+            },sourceTime);
+        };
+        advance(100);
+        auto current=peersByView.find({0,43,100,0,1.f,431});
+        CHECK(current && current->tick==1099 && observed==1);
+        for (int native=101;native<=200;++native) {
+            advance(native);
+            float alpha=.001f*float(native);
+            auto held=peersByView.find({0,43,native,0,alpha,431},&alpha);
+            CHECK(held==current && observed==1 && alpha==.375f);
+        }
+        CHECK(!peersByView.find({0,43,100,0,.5f,431}));
+        sourceTime.paused=false;
+        sourceTime.alpha=.875f;
+        float fraction=.5f;
+        CHECK(peersByView.find({0,43,200,0,.5f,431},&fraction)==current && fraction==.875f);
+        ++sourceTime.tick;
+        advance(201);
+        CHECK(observed==2 && peersByView.actors.at(43).control.state().steps==2);
+        sourceTime.tick+=2;
+        advance(202);
+        CHECK(observed==3 && peersByView.actors.at(43).control.state().steps==4);
+        ++sourceTime.generation;
+        CHECK(!peersByView.find({0,43,202,0,.5f,431}));
+        sourceTime.seeking=true;
+        advance(203);
+        CHECK(!peersByView.visible.load() && observed==3);
+        sourceTime.seeking=false;
+        sourceTime.paused=true;
+        sourceTime.alpha=-1.f;
+        advance(204);
+        CHECK(peersByView.find({0,43,204,0,.5f,431},&fraction) && fraction==1.f);
+        CHECK(observed==4 && peersByView.actors.at(43).control.state().steps==1);
+        sourceTime.tick=12;
+        advance(205);
+        CHECK(observed==5 && peersByView.actors.at(43).control.state().steps==1);
+        sourceTime={};
+        CHECK(!peersByView.find({0,43,205,0,.5f,431}));
+        advance(206);
+        CHECK(observed==6 && peersByView.actors.at(43).control.state().steps==1);
+        CHECK(peersByView.find({0,43,206,0,.5f,431},&fraction)->tick==206);
+    }
+
+    // Fluid & Foolish dry crawl, Java 26.4 outer renderer included.
         // The authored 85-degree pitch is relative to its first key.
         using namespace movement;
         Rules rules(bundle);

@@ -356,12 +356,13 @@ void measureSurface(Avatar& p,Sample& s,Bundle const& bundle) {
 }
 } // namespace
 
-Sample captureReplicated(::Player& p,Bundle const& bundle,ReplicatedMotion& prev) {
+Sample captureReplicated(::Player& p,Bundle const& bundle,ReplicatedMotion& prev,int timelineTick) {
     Sample s;
     if (!p.hasRuntimeID() || !p.mLevel || !p.isAlive() || p.isLocalPlayer()) return s;
     s.actor=std::uint64_t(p.getRuntimeID().rawID);
     s.dimension=int(p.getDimensionId());
     capturePosture(p,s);
+    if (timelineTick>=0) s.tick=timelineTick;
     captureEntry(p,s);
     measureSurface(p,s,bundle);
     bool blocking=captureEquipment(p,s,bundle);

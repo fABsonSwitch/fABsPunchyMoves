@@ -36,6 +36,33 @@ namespace punchy_moves {
 namespace {
 editor::GuideTimer guide;
 struct Poses {
+    // The replay playhead can stay on one tick while the client and
+    // replicated actors keep ticking. Match the body and both sockets.
+    struct Timeline {
+        int tick{-1};
+        std::uint64_t generation{};
+        float alpha{-1.f};
+        bool paused{},seeking{};
+        Timeline (*refresh)() noexcept{};
+        bool active() const noexcept { return tick>=0; }
+        bool follows(Timeline const& old) const noexcept {
+            if (!active()) return !old.active();
+            return old.active() && generation==old.generation && tick>=old.tick &&
+                   std::int64_t(tick)-old.tick<=4 && seeking==old.seeking;
+        }
+        bool sample(float* fraction) const noexcept {
+            if (!active()) return true;
+            auto now=refresh?refresh():*this;
+            if (!now.follows(*this) || now.seeking) return false;
+            if (fraction) {
+                if (now.tick!=tick) *fraction=1.f;
+                else if (now.alpha>=0.f && now.alpha<1.f) *fraction=now.alpha;
+                else if (now.paused) *fraction=1.f;
+            }
+            return true;
+        }
+    };
+
     // Epic Fight keeps the body until its own release clip has faded.
     // Resume from neutral over the next three ticks, including item sockets.
     struct Return {
@@ -94,26 +121,34 @@ struct SeenPlayers {
     struct Published {
         std::uintptr_t identity{};
         std::shared_ptr<Poses const> poses;
+        int nativeTick{};
+        Poses::Timeline timeline;
     };
     using List=std::unordered_map<std::uint64_t,Published>;
     std::unordered_map<std::uint64_t,Entry> actors;
     std::atomic<std::shared_ptr<List const>> visible;
+    Poses::Timeline last;
     void reset() {
+        last={};
         visible.store(nullptr);
         actors.clear();
     }
-    std::shared_ptr<Poses const> find(body::Frame const& f) const noexcept {
+    std::shared_ptr<Poses const> find(body::Frame const& f,float* alpha=nullptr) const noexcept {
         auto list=visible.load();
         if (!list || !f.remote) return {};
         auto p=list->find(f.actor);
         if (p==list->end() || f.remote!=p->second.identity) return {};
         auto pose=p->second.poses;
         // The local tick can precede a remote player's network step.
-        auto age=std::int64_t(f.tick)-pose->tick;
-        return age>=0 && age<=1 ? pose : nullptr;
+        auto& time=p->second.timeline;
+        auto age=std::int64_t(f.tick)-(time.active()?p->second.nativeTick:pose->tick);
+        return age>=0 && age<=1 && time.sample(alpha) ? pose : nullptr;
     }
     template<class Enumerate>
-    void advance(std::shared_ptr<Bundle const> const& source,Enumerate enumerate) {
+    void advance(std::shared_ptr<Bundle const> const& source,Enumerate enumerate,Poses::Timeline time={}) {
+        if (!time.follows(last)) reset();
+        if (time.seeking) return;
+        last=time;
         auto old=visible.load();
         std::shared_ptr<List> next;
         enumerate([&](std::uint64_t actor,std::uintptr_t identity,int dimension,int tick,auto observe) {
@@ -132,23 +167,24 @@ struct SeenPlayers {
                     prev->second.poses->dimension==dimension) before=prev->second.poses;
             }
             Sample key;
-            key.actor=actor;key.dimension=dimension;key.tick=tick;
-            if (before && before->tick==tick && !entry.control.advances(*source,key)) {
-                (*next)[actor]={identity,before};
+            auto animationTick=time.active()?time.tick:tick;
+            key.actor=actor;key.dimension=dimension;key.tick=animationTick;
+            if (before && before->tick==animationTick && !entry.control.advances(*source,key)) {
+                (*next)[actor]={identity,before,tick,time};
                 return;
             }
             auto s=observe(entry.motion);
-            if (s.actor!=actor || s.tick!=tick || s.dimension!=dimension || s.spectator) return;
+            if (s.actor!=actor || s.tick!=animationTick || s.dimension!=dimension || s.spectator) return;
             auto& c=entry.control;
             auto p=std::make_shared<Poses>();
-            p->actor=actor;p->dimension=dimension;p->tick=tick;
+            p->actor=actor;p->dimension=dimension;p->tick=animationTick;
             p->main=s.equipment.main;p->off=s.equipment.off;
             p->previous=c.pose(source,s,0.f,before?before->previousDraw(s):-1.f);
             p->current=c.pose(source,s,1.f);
             p->greeting=c.greetingWindow();
             p->lean=c.leanFrame();p->ride=c.rideFrame();p->cart=c.cartFrame();
             p->swimming=c.swimFrame();
-            (*next)[actor]={identity,std::move(p)};
+            (*next)[actor]={identity,std::move(p),tick,time};
         });
         if (!next) {
             if (old || !actors.empty()) reset();
@@ -176,11 +212,43 @@ ModeSignal epicState(std::uint64_t actor=0,bool* gesture=nullptr) {
     FreeLibrary(mod);
     return signal;
 }
-body::Receipt lookup(body::Frame const& f,Pose& result) noexcept {
+// Read only the frozen state prefix of Playback's public v1 API. No
+// channel registration, editor changes or persistent module references.
+Poses::Timeline playbackTimeline() noexcept {
+    struct Snapshot {
+        std::uint32_t size{},version{},flags{},camera{};
+        std::int32_t playhead{},duration{};
+        float speed{},alpha{};
+        double seconds{};
+        std::int64_t tick{},followed{},recorded{};
+        std::uint64_t generation{};
+    };
+    struct Prefix {
+        std::uint32_t size,version;
+        bool (*state)(Snapshot*);
+    };
+    static_assert(sizeof(Snapshot)==72 && offsetof(Snapshot,tick)==40 && sizeof(Prefix)==16);
+    HMODULE module{};
+    if (!GetModuleHandleExW(0,L"playback.dll",&module)) return {};
+    struct Release { HMODULE module; ~Release(){ FreeLibrary(module); } } release{module};
+    using Get=Prefix const*(*)(std::uint32_t);
+    auto get=std::bit_cast<Get>(GetProcAddress(module,"playback_acquire_api"));
+    auto api=get?get(1):nullptr;
+    Snapshot s{};
+    s.size=sizeof(s);
+    if (!api || api->size<sizeof(Prefix) || api->version!=1 || !api->state ||
+        !api->state(&s) || s.size<sizeof(s) || s.version!=1 || !(s.flags&(1u<<2)) ||
+        s.tick<0 || s.tick>std::numeric_limits<int>::max()) return {};
+    return {int(s.tick),s.generation,(s.flags&(1u<<8))?s.alpha:-1.f,
+            bool(s.flags&(1u<<3)),bool(s.flags&(1u<<9)),&playbackTimeline};
+}
+
+body::Receipt lookup(body::Frame const& request,Pose& result) noexcept {
+    auto f=request;
     if (f.slot>=slots || !running) return {};
-    auto p=f.remote?peers[f.slot].find(f):frames[f.slot].load();
+    auto p=f.remote?peers[f.slot].find(f,&f.alpha):frames[f.slot].load();
 #ifdef PUNCHY_MOVES_TRACE
-    if (p && p->tick!=f.tick && MOVES_STEP(14)<=6)
+    if (p && !f.remote && p->tick!=f.tick && MOVES_STEP(14)<=6)
         trace::write("Tick difference",p->tick,f.tick,p->actor,f.actor);
 #endif
     if (!p || p->actor!=f.actor || (!f.remote && p->tick!=f.tick) || p->dimension!=f.dimension) return {};
@@ -243,7 +311,7 @@ std::uint32_t remoteMatrix(std::uint32_t sub,std::uint64_t actor,std::uintptr_t 
                            float alpha,int* hierarchy,float* out) noexcept {
     if (!out || !hierarchy || !running || sub>=peers.size() || !actor || !identity ||
         item<0 || hand>1 || !(alpha>=0.f && alpha<=1.f)) return 0;
-    auto p=peers[sub].find({sub,actor,tick,dimension,alpha,identity});
+    auto p=peers[sub].find({sub,actor,tick,dimension,alpha,identity},&alpha);
     if (!p || p->dimension!=dimension || (hand?p->off:p->main)!=item || p->drawn.load()<0.f) return 0;
     auto rig=p->rig.drawn.load();
     if (!rig.count || rig.serial!=serial || rig.hierarchy<0) return 0;
@@ -388,6 +456,7 @@ void advance(LocalPlayer& player) {
         auto& scene=player.getLevel();
         int dimension=int(player.getDimensionId());
         try {
+            auto timeline=playbackTimeline();
             peers[slot].advance(pack,[&](auto collect) {
                 scene.forEachPlayer([&](::Player& actor) {
                     if (&actor!=&player && !actor.isLocalPlayer() && actor.hasRuntimeID() &&
@@ -397,11 +466,13 @@ void advance(LocalPlayer& player) {
                         collect(std::uint64_t(actor.getRuntimeID().rawID),
                                 reinterpret_cast<std::uintptr_t>(static_cast<::Actor*>(&actor)),
                                 dimension,int(actor.mTickCount),
-                                [&](ReplicatedMotion& previous) { return captureReplicated(actor,*pack,previous); });
+                                [&](ReplicatedMotion& previous) {
+                                    return captureReplicated(actor,*pack,previous,timeline.tick);
+                                });
                     }
                     return true;
                 });
-            });
+            },timeline);
         } catch (...) { peers[slot].reset(); }
     } else peers[slot].reset();
 
