@@ -13,7 +13,35 @@ int count=0;
 #define CHECK(expr) do { ++count; if (!(expr)) { std::cerr<<"failed at "<<__LINE__<<" "<<#expr<<"\n"; std::exit(1); } } while (0)
 bool close(float a,float b,float eps=.0001f) { return std::abs(a-b)<eps; }
 
+// Home keeps Bedrock in rear view through the transition. Local mesh
+// overlays must use the body's close mask until first person takes over.
+static void overlayTransitions() {
+    d::Transition t;
+    const d::Lens configured{1.17f,-.11f,2.5f,70.f};
+    int view=0;
+    for (bool enter:{true,false}) {
+        bool near=false,far=false;
+        for (int n=0;n<22;++n) {
+            view=t.update(view,false,enter,n==0?std::optional<bool>{enter}:std::nullopt,
+                          false,configured,configured,.05f);
+            if (view==0) { CHECK(!t.active && !enter);break; }
+            CHECK(view==1 && t.active);
+            auto l=t.lens(70.f);
+            d::Output o{l,l,1,1,t.moving()};
+            if (l.depth<.58f) { CHECK(o.hide(1,.6f));near=true; }
+            if (l.depth>2.f) { CHECK(!o.hide(1,.6f));far=true; }
+        }
+        CHECK(near && far);
+    }
+    CHECK(view==0);
+    CHECK(t.update(0,false,true,true,false,configured,configured,.05f)==1);
+    CHECK(t.update(2,true,true,std::nullopt,false,configured,configured,.05f)==2);
+    CHECK(!t.active && t.manual);
+}
+
+
 static void transitions() {
+    overlayTransitions();
     Sample sample;
     sample.actor=7;
     cam::Settings settings;

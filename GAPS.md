@@ -25,7 +25,7 @@ Face cues cover selected item and movement reactions. The first matching eye pos
 
 The local client advances the controller on player ticks and interpolates between sampled poses during rendering. The player’s skin stays on the Bedrock rig. Moves applies pose channels at the animation controller boundary and restores them after that draw. GUI portraits, maps, first-person draws, sleeping, spectators and unsupported layouts stay with the game.
 
-Punchy keeps the stock item sockets when it controls the held model. Epic Fight supplies its mode through `EpicFight_InCombatV1`. Moves yields in combat and when the running Epic Fight version cannot report its mode. The optional `PunchyMoves_ViewV1` query distinguishes third-person body and camera ownership for the current actor and tick. It never claims first-person hands or sway.
+Punchy keeps the stock item sockets when it controls the held model. Epic Fight supplies its mode through `EpicFight_InCombatV1`. Moves yields in combat and when the running Epic Fight version cannot report its mode. The optional `PunchyMoves_ViewV1` query distinguishes third-person body and camera ownership for the current actor and tick. It never claims first-person hands or sway. Third-person accessories can call `uint32_t PunchyMoves_HideAvatarV1(uint32_t slot, uint64_t actor, int32_t tick)` on each draw. A return value of 1 hides the local accessory for the same camera transition or obstruction as the body. In native first person the accessory renderer must also exclude its own world layer.
 
 The shoulder camera checks the center of the view against the player’s reach and direct visibility. The selection path leaves projectile trajectories to the game. Liquid picks and Physics Pro water queries keep their native path.
 

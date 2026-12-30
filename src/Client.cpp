@@ -666,6 +666,13 @@ extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_ItemV1(
     std::uint32_t hand,float alpha,float* out) noexcept {
     return heldMatrix(sub,actor,tick,dimension,item,hand,alpha,out);
 }
+// Optional third-person layers must follow the local body visibility even
+// when the native perspective still reports rear view during a transition.
+extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_HideAvatarV1(
+    std::uint32_t slot,std::uint64_t actor,std::int32_t tick) noexcept {
+    bool hide=running && actor && camera::hideAvatar(slot,actor,tick);
+    return hide?1u:0u;
+}
 extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_ViewV1(std::uint32_t slot,std::uint64_t actor,int tick) noexcept {
     if (!running || slot>=frames.size()) return 0;
     auto result=views.query(slot,actor,tick);
