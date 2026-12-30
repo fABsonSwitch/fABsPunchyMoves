@@ -395,6 +395,20 @@ int main(){
         case 4:p.mLevel=&p.scene2;break;case 5:p.mTickCount-=4;break;case 6:p.mTickCount+=2;break;case 7:resetCapture();break;}
         assert(!next().attack);
     }
+    p.primary={"minecraft:iron_spear",&plain,21};
+    auto start=std::chrono::steady_clock::now();
+    press();auto hit=next();
+    assert(hit.attack && hit.spearStart && *hit.spearStart>=start && *hit.spearStart<=std::chrono::steady_clock::now());
+    assert(!next().spearStart);
+    press(ActorSwingSource::Mine);assert(next().spearStart);
+    press(ActorSwingSource::Mine);assert(!next().spearStart);
+    press(ActorSwingSource::Attack,HandSlot::Offhand);assert(!next().spearStart);
+    p.simAccepted=false;press();assert(!next().spearStart);p.simAccepted=true;
+    p.primary={"minecraft:trident",&plain,23};press();assert(!next().spearStart);
+    p.other={"minecraft:crossbow",&plain,22};
+    p.other.mChargedItem=&p.primary;
+    move=next();assert(!move.charged && move.chargedCrossbow);
+    p.other={"minecraft:arrow",&plain,24};
     p.primary={"minecraft:crossbow",&plain,22};assert(!next().charged);p.primary.mChargedItem=&p.other;assert(next().charged);
     p.primary={"minecraft:fishing_rod",&plain,25};assert(next().phase.empty());plain.cast=true;
     assert(next().phase=="cast");assert(next().phase.empty());plain.cast=false;assert(next().phase=="reel");
