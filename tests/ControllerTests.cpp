@@ -378,6 +378,46 @@ int main() {
         CHECK(std::abs(layer.time-.13)<1.e-6 && layer.playback==1.f);
     }
 
+    // SwimLayer plus ClipPoseBlend on the three Fluid & Foolish strokes.
+    // Interrupt the submerge transition with two changes of direction.
+    {
+        movement::Swim layer;
+        movement::Rules rules(bundle);
+        Sample stroke;
+        stroke.hasAxes=true;
+        auto arm=[&](Vector expected) {
+            auto now=layer.stroke().get(Bone::RightArm,Component::Rotation);
+            return std::abs(rotation::dot(rotation::quat(now),rotation::quat(expected)))>.999999999;
+        };
+        for (int i=0;i<=53;++i) {
+            stroke.flightSprint=i<14;
+            stroke.underwater=(i>11 && i<29) || (i>34 && i<45);
+            stroke.inputForward=i<21 || (i>=38 && i<52) ? 1. : i<34 ? -1. : 0.;
+            stroke.forward=i<12?.11:i<20?.19:stroke.inputForward*.15;
+            stroke.dive.jump=i>30 && i<35;
+            stroke.dive.sneak=i==28 || i==37 || (i>44 && i<49);
+            stroke.vertical=stroke.dive.jump?.13:stroke.dive.sneak?-.13:0.;
+            layer.tick(rules,stroke,std::abs(stroke.forward),std::hypot(stroke.forward,stroke.vertical),
+                       i!=51 && i!=52,false);
+            if (i==0) CHECK(std::abs(layer.weight()-.103515625)<1.e-6 && std::abs(layer.time-.01203125)<1.e-6);
+            if (i==12) CHECK(arm({-34.258686,55.905483,4.227725}));
+            if (i==29) CHECK(arm({-59.092823,78.639267,1.579468}));
+            if (i==31) CHECK(arm({-22.330427,60.731762,1.228330}));
+            if (i==52) CHECK(layer.weight()==.5);
+        }
+        CHECK(std::abs(layer.weight()-.896484375)<1.e-6 && std::abs(layer.time-.170768499)<1.e-6);
+        for (int i=0;i<5;++i) layer.tick(rules,stroke,0.,0.,false,false);
+        CHECK(!layer.clip && !layer.count);
+        layer.tick(rules,stroke,0.,0.,true,true);
+        CHECK(std::abs(layer.weight()-.005087771)<1.e-6);
+        for (int i=0;i<120;++i) {
+            stroke.dive.jump=i%3==0;
+            stroke.underwater=i%3==1;
+            layer.tick(rules,stroke,.2,.2,true,false);
+            CHECK(layer.count<=3 && layer.stroke().authored.any());
+        }
+    }
+
     s.climbing=true; step(); CHECK(st.locomotion=="climbing_up");
     s.flying=true; step(); CHECK(st.locomotion=="creative_fly_pose");
     s.gliding=true; step(); CHECK(st.locomotion=="elytra_loop");

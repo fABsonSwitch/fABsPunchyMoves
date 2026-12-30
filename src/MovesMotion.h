@@ -649,52 +649,94 @@ struct Glide {
 // velocity for playback. Keep a normalized cycle across unequal clip lengths.
 struct Swim {
     Clip const* clip{};
-    Clip const* prior{};
-    double time{},priorTime{},playback{},fade{},pitch{};
-    Pose tick(Rules const& r,Sample const& s,ControllerState& state,double horizontal, double speed) {
+    double time{},playback{},pitch{},blend{},entryRate{5.};
+    // A 200 ms transition at 20 ticks/s can retain at most three
+    // unfinished source transitions. Keep the outgoing playback rate
+    // frozen while its phase continues, including on an interruption.
+    struct Stroke {
+        Clip const* clip{};
+        double time{},rate{};
+        int age{};
+    };
+    std::array<Stroke,4> outgoing{};
+    size_t count{};
+    int age{};
+    static double fadeRate(Rules const& r,char const* key,double seconds) {
+        auto value=r.number("water_dive",key,seconds);
+        return 1./std::clamp(value>0. && std::isfinite(value)?value:seconds,.05,5.);
+    }
+    double weight() const { return smoother(blend); }
+    void tick(Rules const& r,Sample const& s,double horizontal,double speed,bool active,bool fromDive) {
         int vertical=int(s.dive.jump)-int(s.dive.sneak);
         auto surface=r.clip("swimming","surface"), submerged=r.clip("swimming","underwater");
         auto upright=r.clip("swimming","vertical");
         bool upDown=vertical && upright;
         auto next=upDown?upright:(s.underwater && submerged?submerged:surface);
         if (!next) next=submerged?submerged:upright;
-        if (!next) return {};
-        if (next!=clip) {
-            prior=clip;
-            priorTime=time;
-            time=prior ? unit(time/length(*prior))*length(*next) : 0.;
+        active=active && next;
+        if (active && next!=clip) {
+            if (clip) {
+                outgoing[count++]={clip,time,playback,age};
+                time=unit(time/length(*clip))*length(*next);
+            }
+            age=clip?0:4;
             clip=next;
-            fade=0.;
         }
+        if (fromDive) entryRate=fadeRate(r,"swim_blend_seconds",.6);
+        auto before=blend;
+        blend=std::clamp(blend+(active?entryRate:-5.)*dt,0.,1.);
+        if (!active || blend>=1.-1.e-7) entryRate=5.;
+        pitch=approach(pitch,active?-vertical*std::max(0.,r.number("swimming","vertical_tilt_degrees",30.8)):0.,5.);
+        if (!active && before<=1.e-4) { *this={};return; }
         double movement=s.hasAxes?std::min(1.,std::abs(s.inputForward)+std::abs(s.inputRight)):s.directionMagnitude;
         double rate=0.;
         if (upDown) rate=std::clamp(speed/.2,.45,1.);
         else if (movement>.01 || horizontal>.015) {
             rate=std::clamp(std::max(horizontal,movement*.09)/.2,.45,1.);
-            if (s.sprint) rate*=std::clamp(r.number("swimming","sprint_playback_multiplier",1.25),1.,1.25);
+            if (s.sprint || s.flightSprint) rate*=std::clamp(r.number("swimming","sprint_playback_multiplier",1.25),1.,1.25);
             if ((s.hasAxes?s.inputForward:s.forward)<-.01) rate=-rate;
         }
         playback=std::lerp(playback,rate*std::max(0.,r.number("swimming","timer_scale",1.)),.35);
         time+=dt*playback;
+        age=std::min(4,age+1);
+        if (age==4) count=0;
+        size_t first=0;
+        for (size_t i=0;i<count;++i) {
+            auto& o=outgoing[i];
+            o.time+=dt*o.rate;
+            o.age=std::min(4,o.age+1);
+            if (o.age==4) first=i;
+        }
+        if (first>0) {
+            count-=first;
+            for (size_t i=0;i<count;++i) outgoing[i]=outgoing[i+first];
+        }
+    }
+    Pose stroke() const {
+        if (!clip) return {};
+        auto cycle=[](Clip const* c,double t){return frame(c,unit(t/length(*c))*length(*c));};
+        auto goal=cycle(clip,time);
+        if (!count) return goal;
+        auto prior=cycle(outgoing[0].clip,outgoing[0].time);
+        for (size_t i=1;i<count;++i) {
+            auto& o=outgoing[i];
+            prior=mix(prior,cycle(o.clip,o.time),smooth(o.age*.25));
+        }
+        return mix(prior,goal,smooth(age*.25));
+    }
+    void apply(Pose& pose,ControllerState& state) const {
+        if (!clip) return;
         state.swimTime=time;
         state.locomotion=name(clip);
-        auto cycle=[](Clip const* c,double t){return frame(c,unit(t/length(*c))*length(*c));};
-        auto pose=cycle(clip,time);
-        if (prior) {
-            priorTime+=dt*playback;
-            fade+=dt;
-            if (fade>=.2) prior=nullptr;
-            else pose=mix(cycle(prior,priorTime),pose,smooth(fade/.2));
-        }
-        pitch=approach(pitch,-vertical*std::max(0.,r.number("swimming","vertical_tilt_degrees",30.8)),5.);
+        pose=mix(pose,stroke(),weight());
         if (std::abs(pitch)>.0001) {
             auto root=pose.get(Bone::Root,Component::Rotation);
             root[0]+=pitch;
             pose.set(slot(Bone::Root,Component::Rotation),root);
         }
-        return pose;
     }
 };
+
 
 // Creative flight follows controls even when blocked. Coasting uses
 // measured displacement when no directional command is available.
@@ -918,7 +960,7 @@ struct MotionDriver {
             time=0.;
             if (!first) carry.capture(displayed);
             if (mode!=Mode::Ground) land=nullptr;
-            swim={};state.swimTime=0.;
+            state.swimTime=0.;
             passengerMoving=0.;
             if (mode==Mode::NativeSeat) carry={};
         }
@@ -935,6 +977,13 @@ struct MotionDriver {
         bool inMotion=horizontal>.0125 || s.directionMagnitude>.05;
         bool input=s.hasAxes?std::abs(s.inputForward)+std::abs(s.inputRight)>=.01:inMotion;
         landingMotion=approach(landingMotion,input && (mode==Mode::Ground || mode==Mode::Air)?1.:0.,5.);
+        bool stroke=mode==Mode::Swim && entry.variant==dive::Variant::None;
+        if (stroke || swim.clip) {
+            if (mode==Mode::Sit || mode==Mode::Ride || mode==Mode::NativeSeat ||
+                mode==Mode::Climb || mode==Mode::Fly || mode==Mode::Glide || mode==Mode::Crawl)
+                swim={};
+            else swim.tick(r,s,horizontal,speed,stroke,stroke && prior!=dive::Variant::None && entry.swimming);
+        }
         glide.tick(r,s,mode==Mode::Glide,horizontal);
         creative.tick(s,mode==Mode::Fly);
         if (mode==Mode::NativeSeat || mode==Mode::Ride || mode==Mode::Sit) climb={};
@@ -946,9 +995,9 @@ struct MotionDriver {
             state.locomotion=name(c);
         };
         if (mode!=Mode::NativeSeat && !first && (prior!=entry.variant || wasLoop!=entry.looping)) {
-            double seconds=entry.looping?r.number("water_dive","entry_blend_seconds",.45):
-                           entry.swimming && mode==Mode::Swim?r.number("water_dive","swim_blend_seconds",.6):1./6.;
-            carry.capture(displayed,1./std::clamp(seconds,.05,5.));
+            double rate=entry.looping?Swim::fadeRate(r,"entry_blend_seconds",.45):
+                        entry.swimming && mode==Mode::Swim?Swim::fadeRate(r,"swim_blend_seconds",.6):6.;
+            carry.capture(displayed,rate);
         }
         if (entry.variant!=dive::Variant::None) {
             auto air=r.clip("water_dive",entry.air());
@@ -1057,8 +1106,7 @@ struct MotionDriver {
             }
             jump=nullptr; deepest=fastest=state.descent=state.fall=0.;
             if (mode==Mode::Swim) {
-                auto stroke=swim.tick(r,s,state,horizontal,speed);
-                if (stroke.authored.any()) p=stroke;
+                swim.apply(p,state);
             } else if (mode==Mode::Fly) {
                 use(r.clip("creative_fly","pose"),time);
                 add(p,frame(r.clip("creative_fly","idle"),time));
