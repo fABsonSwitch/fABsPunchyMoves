@@ -2,7 +2,7 @@
 
 ## Source evidence
 
-The local Punchy Moves 1.1d Fabric manifest reports 1.1+d and Minecraft 26.4 through 26.4.1. Its embedded Expressions dependency is 1.1.0. The supplied archive contains the animation channels. The JAR and embedded Expressions file carry no matching animation or geometry JSON. Both supplied works carry rights notices. This repository includes only independently written source, tests and documentation. Leave private inputs, cached exports, author content and diagnostics out of any distribution.
+The preview includes a converted Fluid & Foolish 1.0.2 bundle. The reference Punchy! Moves 1.1+d Fabric client targets Minecraft Java 26.4 through 26.4.1 and includes Punchy Expressions 1.1.0. The Bedrock source repository excludes the original archives and the generated bundle.
 
 | Evidence | Implemented behavior |
 |---|---|
@@ -27,10 +27,14 @@ The local client advances the controller on player ticks and interpolates betwee
 
 Punchy keeps the stock item sockets when it controls the held model. Epic Fight supplies its mode through `EpicFight_InCombatV1`. Moves yields in combat and when the running Epic Fight version cannot report its mode. The optional `PunchyMoves_ViewV1` query distinguishes third-person body and camera ownership for the current actor and tick. It never claims first-person hands or sway. Third-person accessories can call `uint32_t PunchyMoves_HideAvatarV1(uint32_t slot, uint64_t actor, int32_t tick)` on each draw. A return value of 1 hides the local accessory for the same camera transition or obstruction as the body. In native first person the accessory renderer must also exclude its own world layer.
 
+Epic Fight 1.0.2 reports combat mode but lacks `EpicFight_CameraV1`. Moves therefore leaves the camera to Epic Fight in both build and combat modes. The separate camera query is available in a private 1.0.3 test build.
+
 The shoulder camera checks the center of the view against the player’s reach and direct visibility. The selection path leaves projectile trajectories to the game. Liquid picks and Physics Pro water queries keep their native path.
 
 ## Verification
 
 The local test client loaded 273 animation entries. The four wheel entries were visible. Shuuba Dance and Hello Both Arms animated the player while the held diamond followed the wrist. Camera editor labels displayed, the changed offset survived closing and reopening, and reset restored the saved default.
 
-Open checks include the complete movement and item set against Java, emote interruptions, face animation, shoulder aim and occlusion, camera transitions, jointed armour, Physics Pro cloth and switching between combat and build modes. Split-screen, remote players, Playback seeking and export need separate checks. Offline sampling tests alone cannot verify these visuals.
+Results vary by skin, armour, camera settings and other mods. Checks on individual animations and camera positions do not cover every movement or item. Split-screen, remote players and complete replay behaviour remain unverified.
+
+Further multiplayer testing required.
