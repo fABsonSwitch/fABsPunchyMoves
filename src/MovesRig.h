@@ -179,6 +179,31 @@ inline Transform delta(Pose const& p,Part part) {
     return out;
 }
 
+// The stock table is already local to each Bedrock parent. It must
+// bypass sibling correction, head aim and Java waist reconstruction.
+inline Result solveRecorded(std::span<Node const> input,int hierarchy,Recorded const& body,unsigned sockets) {
+    auto layout=identify(input,hierarchy);
+    if (layout.kind!=Kind::Stock || !body.valid()) return {};
+    Result result;
+    result.layout=layout;
+    for (size_t i=0;i<bones;++i) {
+        if (!body.has(i) || (i==RightItem && (sockets&1)) || (i==LeftItem && (sockets&2))) continue;
+        auto& node=input[size_t(layout.index[i])];
+        Raw target=node.rest;
+        for (size_t j=0;j<9;++j) {
+            float offset=body.data[9*i+j];
+            if (j<6) target[j]+=offset;
+            else target[j]*=offset;
+            if (!std::isfinite(target[j]) || std::abs(target[j])>65536.f) return {};
+        }
+        preserveMasks(Part(i),node.live,target);
+        result.write.set(i);
+        result.target[i]=target;
+    }
+    return result;
+}
+
+
 // Java's skinned body, head and arms are siblings. Bedrock nests head
 // and arms under body. Solve for the local pose exactly once to avoid
 // inheriting the torso motion twice. All calculations use model pixels.

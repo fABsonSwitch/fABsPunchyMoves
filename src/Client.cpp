@@ -54,6 +54,7 @@ struct Poses {
         bool paused{},seeking{};
         Timeline (*refresh)() noexcept{};
         Cue (*query)(std::uint64_t,std::uint64_t,int,char const*) noexcept{};
+        body::Recorded::Read bodySample{};
         Cue action(std::uint64_t actor,std::string const& main) const noexcept {
             if (!active() || !query || seeking) return {};
             auto event=query(actor,generation,tick,main.c_str());
@@ -100,6 +101,16 @@ struct Poses {
     int tick{},dimension{},main{-1},off{-1};
     mutable std::atomic<float> drawn{-1.f};
     mutable body::RemoteRig rig;
+    body::Recorded::Read bodySample{};
+    std::uint64_t recording{};
+    std::string replayItem;
+    bool stockPose(body::Recorded& out) const noexcept {
+        if (!bodySample) return false;
+        out.mask=bodySample(actor,recording,tick,replayItem.c_str(),out.data.data(),std::uint32_t(out.data.size()));
+        if (out.valid()) return true;
+        out.mask=0;
+        return false;
+    }
     float previousDraw(Sample const& sample) const {
         if (actor!=sample.actor || dimension!=sample.dimension ||
             std::int64_t(tick)+1!=sample.tick) return -1.f;
@@ -224,6 +235,11 @@ struct SeenPlayers {
             auto p=std::make_shared<Poses>();
             p->actor=actor;p->dimension=dimension;p->tick=animationTick;
             p->main=s.equipment.main;p->off=s.equipment.off;
+            if (time.active() && time.bodySample && !s.left) {
+                p->bodySample=time.bodySample;
+                p->recording=time.generation;
+                p->replayItem=s.item;
+            }
             p->previous=c.pose(source,s,0.f,before?before->previousDraw(s):-1.f);
             p->current=c.pose(source,s,1.f);
             p->greeting=c.greetingWindow();
@@ -276,6 +292,15 @@ Poses::Cue playbackAction(std::uint64_t actor,std::uint64_t generation,int tick,
     return read(L"fABsPunchy.dll","Punchy_ReplayActionV1");
 }
 
+std::uint32_t playbackBody(std::uint64_t actor,std::uint64_t generation,std::int64_t tick,
+                           char const* main,float* out,std::uint32_t count) noexcept {
+    HMODULE module{};
+    if (!GetModuleHandleExW(0,L"fABsEpicFight.dll",&module)) return 0;
+    struct Release { HMODULE module; ~Release(){ FreeLibrary(module); } } release{module};
+    auto query=std::bit_cast<body::Recorded::Read>(GetProcAddress(module,"EpicFight_ReplayBodyV1"));
+    return query?query(actor,generation,tick,main,out,count):0;
+}
+
 // Read only the frozen state prefix of Playback's public v1 API. No
 // channel registration, editor changes or persistent module references.
 Poses::Timeline playbackTimeline() noexcept {
@@ -304,7 +329,7 @@ Poses::Timeline playbackTimeline() noexcept {
         !api->state(&s) || s.size<sizeof(s) || s.version!=1 || !(s.flags&(1u<<2)) ||
         s.tick<0 || s.tick>std::numeric_limits<int>::max()) return {};
     return {int(s.tick),s.generation,(s.flags&(1u<<8))?s.alpha:-1.f,
-            bool(s.flags&(1u<<3)),bool(s.flags&(1u<<9)),&playbackTimeline,&playbackAction};
+            bool(s.flags&(1u<<3)),bool(s.flags&(1u<<9)),&playbackTimeline,&playbackAction,&playbackBody};
 }
 
 body::Receipt lookup(body::Frame const& request,Pose& result) noexcept {
@@ -317,6 +342,10 @@ body::Receipt lookup(body::Frame const& request,Pose& result) noexcept {
 #endif
     if (!p || p->actor!=f.actor || (!f.remote && p->tick!=f.tick) || p->dimension!=f.dimension) return {};
     if (!std::isfinite(f.alpha)) return {};
+    if (f.remote && f.playback && f.accepted && p->stockPose(*f.playback)) {
+        *f.accepted=&p->rig;
+        return {p,&p->drawn};
+    }
     result=p->greeting.at(p->previous,p->current,f.alpha);
     p->lean.apply(result,f.alpha);
     p->ride.apply(result,f.alpha);
@@ -380,6 +409,7 @@ std::uint32_t remoteMatrix(std::uint32_t sub,std::uint64_t actor,std::uintptr_t 
     auto rig=p->rig.drawn.load();
     if (!rig.count || rig.serial!=serial || rig.hierarchy<0) return 0;
     *hierarchy=rig.hierarchy;
+    if (p->bodySample) if (auto result=p->rig.item(rig,hand,out)) return result;
     return rig.count | (itemDelta(p,hand,alpha,out)?256u:0u);
 }
 

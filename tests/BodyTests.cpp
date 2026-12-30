@@ -297,6 +297,58 @@ void exercise(fixtures::Input nodes) {
             draw.submitFace();assert(!face::submissions);
         }
         unchanged();
+        if (layout.kind==rig::Kind::Stock) {
+            remote->recording=53;
+            remote->replayItem="minecraft:iron_sword";
+            remote->bodySample=[](std::uint64_t who,std::uint64_t seq,std::int64_t at,
+                                    char const* item,float* out,std::uint32_t count) noexcept {
+                assert(who==42 && seq==53 && at==8 && std::string_view(item)=="minecraft:iron_sword");
+                assert(count==90);
+                for(int i=0;i<10;++i) out[9*i+6]=out[9*i+7]=out[9*i+8]=1.f;
+                out[9*rig::Waist+4]=38.f;
+                out[9*rig::Body+4]=16.f;
+                out[9*rig::LeftArm+3]=-58.f;
+                out[9*rig::LeftItem]=3.f;
+                out[9*rig::LeftItem+1]=5.f;
+                out[9*rig::LeftItem+2]=-1.f;
+                out[9*rig::LeftItem+3]=90.f;
+                return 1023u;
+            };
+            for (unsigned mask:{0u,2u}) {
+                protectedHands=mask;
+                component->mLastUpdateFrame=72+mask;
+                {
+                    Scope draw(&render,nullptr);
+                    draw.apply(*component,joints);
+                    assert(!draw.edits.empty());
+                    assert(raw(rig::Waist)[4]==38.f && raw(rig::Body)[4]==16.f);
+                    assert(raw(rig::LeftArm)[3]==-58.f);
+                    auto wrist=nodes[layout.index[rig::LeftItem]].rest;
+                    assert(raw(rig::LeftItem)[3]==wrist[3]+(mask?0.f:90.f));
+                    std::array<float,16> delta{};
+                    int hierarchy=-1;
+                    auto count=host::remoteMatrix(1,42,reinterpret_cast<std::uintptr_t>(&player),
+                        8,3,component->mLastUpdateFrame,19,1,.5f,&hierarchy,delta.data());
+                    assert(count==(nodes.size()|256u) && hierarchy==fixtures::hierarchy);
+                    assert(delta[12]==-3.f && delta[13]==1.f && delta[14]==5.f && delta[15]==1.f);
+                    assert(std::abs(delta[6]+1.f)<1.e-5f && std::abs(delta[9]-1.f)<1.e-5f);
+                }
+                unchanged();
+            }
+            protectedHands=0;
+            component->mLastUpdateFrame=1;
+            remote->bodySample=nullptr;
+            Recorded invalid;
+            invalid.mask=1;
+            assert(!invalid.valid());
+            invalid.data[6]=invalid.data[7]=invalid.data[8]=1.f;
+            assert(invalid.valid());
+            invalid.data[0]=std::numeric_limits<float>::infinity();
+            assert(!invalid.valid());
+            invalid.mask=1u<<10;
+            assert(!invalid.valid());
+        }
+
         for (int tick:{7,9,10}) {
             player.mTickCount=tick;
             Scope draw(&render,nullptr);

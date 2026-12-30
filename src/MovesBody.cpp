@@ -258,9 +258,10 @@ struct Scope {
         if (!remote && foreignMode(std::uint64_t(player->getRuntimeID().rawID))) { ++foreign; return; }
         float turn{};
         RemoteRig* accepted{};
+        Recorded recording;
         Frame request{slot,std::uint64_t(player->getRuntimeID().rawID),int(player->mTickCount),
                       int(player->getDimensionId()),std::clamp(float(render->mFrameAlpha),0.f,1.f),
-                      remote?reinterpret_cast<std::uintptr_t>(player):0,&accepted,&turn};
+                      remote?reinterpret_cast<std::uintptr_t>(player):0,&accepted,&turn,remote && n!=75?&recording:nullptr};
         Pose pose;
         MOVES_STEP(10);
         auto applied=fn(request,pose);
@@ -275,9 +276,11 @@ struct Scope {
                 rig::normalizeLegRest(nodes[i]);
         }
         unsigned mask=0;
-        if (n!=75 && (rig::has(pose,rig::RightItem) || rig::has(pose,rig::LeftItem)))
+        if (n!=75 && (rig::has(pose,rig::RightItem) || rig::has(pose,rig::LeftItem) ||
+                      recording.has(rig::RightItem) || recording.has(rig::LeftItem)))
             mask=socketMask(static_cast<WorldPlayer&>(*player));
-        auto result=rig::solveHands({nodes.data(),n},int(key),pose,mask);
+        auto result=recording.mask ? rig::solveRecorded({nodes.data(),n},int(key),recording,mask)
+                                   : rig::solveHands({nodes.data(),n},int(key),pose,mask);
         MOVES_STEP(12);
         if (result.layout.kind==rig::Kind::None) { ++rejected;return; }
         climb::apply(result,{nodes.data(),n},turn);
@@ -290,6 +293,11 @@ struct Scope {
         if (!result.write.any()) return;
         MOVES_STEP(13);
         // Allocate and validate everything before editing the first bone.
+        std::shared_ptr<RemoteRig::ReplayDraw const> savedReplay;
+        if (recording.mask && accepted) {
+            RemoteRig::Draw serial{frame,int(key),std::uint32_t(n)};
+            savedReplay=std::make_shared<RemoteRig::ReplayDraw>(RemoteRig::ReplayDraw{serial,recording});
+        }
         edits.push_back({player->mAnimationComponent,key,frame,n,result,{}});
         if (!ctx) directContext=render;
         auto& edit=edits.back();
@@ -299,6 +307,7 @@ struct Scope {
             edit.inheritHead(i,bones[index]);
             put(*bones[index].mTransform,result.target[i]);
         }
+        if (savedReplay) accepted->lastReplay.store(std::move(savedReplay));
         if (remote && accepted) accepted->record({frame,int(key),std::uint32_t(n)});
         applied->store(request.alpha);
         if (result.layout.kind==rig::Kind::Stock) ++stock; else ++epic;
