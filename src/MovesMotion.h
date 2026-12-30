@@ -807,6 +807,62 @@ struct AirClock {
 };
 
 
+// ClimbMotion drives seconds, not a fraction of a clip. At the foot of a
+// ladder a player may be pressing forward without changing height yet.
+// The clock keeps its signed velocity during the four-tick exit fade.
+struct Climb {
+    Clip const* clip{};
+    float time{},blend{},playback{};
+    double weight() const { return smoother(blend); }
+    Pose pose() const {
+        if (!clip) return {};
+        double t=time;
+        if (clip->loop==Loop::Repeat) t=unit(t/length(*clip))*length(*clip);
+        return frame(clip,t);
+    }
+    static bool verticalTimer(Rules const& r) {
+        auto group=detail::find(r.defaults,"climbing");
+        auto value=group?detail::find(*group,"timer_effect"):nullptr;
+        if (!value || !value->is_string()) return false;
+        std::string_view wanted="verticaldelta";
+        for (char ch:value->get_ref<std::string const&>()) {
+            if (ch=='-' || ch=='_' || ch==' ') continue;
+            if (ch>='A' && ch<='Z') ch=char(ch-'A'+'a');
+            if (wanted.empty() || ch!=wanted.front()) return false;
+            wanted.remove_prefix(1);
+        }
+        return wanted.empty();
+    }
+    void tick(Rules const& r,Sample const& s,bool attached) {
+        float previous=blend;
+        if (attached) {
+            if (!clip) {
+                clip=r.clip("climbing","pose");
+                if (!clip) clip=r.clip("climbing");
+                if (!clip) clip=r.clip("climbing","idle");
+                if (!clip) return;
+            }
+            double delta=s.vertical;
+            if (s.grounded && std::abs(delta)<=.003) {
+                double travel=std::hypot(s.forward,s.right);
+                if (travel>8. || !std::isfinite(travel)) travel=0.;
+                delta=std::max(travel,.1*detail::fraction(std::abs(s.directionMagnitude)));
+            }
+            bool scaled=verticalTimer(r);
+            float scale=float(std::clamp(r.number("climbing","timer_scale",1.),0.,double(std::numeric_limits<float>::max())));
+            playback=scaled?float(delta)*scale:1.f;
+            if (std::abs(delta)<=double(.003f) || std::abs(playback)<=.003f || !std::isfinite(playback))
+                playback=0.f;
+            blend=std::min(1.f,blend+.35f);
+        } else {
+            blend=std::max(0.f,blend-.25f);
+            if (previous<=1.e-4f) { *this={};return; }
+        }
+        time+=playback*.05f;
+    }
+};
+
+
 struct MotionDriver {
     enum class Mode { Ground, Air, Climb, Crawl, Swim, Fly, Glide, Sit, Ride, NativeSeat };
     Mode mode{Mode::Ground};
@@ -823,10 +879,11 @@ struct MotionDriver {
     Glide glide;
     CreativeFlight creative;
     Swim swim;
+    Climb climb;
     double passengerMoving{};
     Passenger passenger;
     CartGrip cart;
-    double time{}, jumpTime{}, landTime{}, climbTime{}, deepest{}, fastest{};
+    double time{}, jumpTime{}, landTime{}, deepest{}, fastest{};
     bool foot{};
     Carry carry;
     Pose displayed;
@@ -861,7 +918,6 @@ struct MotionDriver {
             time=0.;
             if (!first) carry.capture(displayed);
             if (mode!=Mode::Ground) land=nullptr;
-            if (mode==Mode::Climb) climbTime=0.;
             swim={};state.swimTime=0.;
             passengerMoving=0.;
             if (mode==Mode::NativeSeat) carry={};
@@ -881,6 +937,8 @@ struct MotionDriver {
         landingMotion=approach(landingMotion,input && (mode==Mode::Ground || mode==Mode::Air)?1.:0.,5.);
         glide.tick(r,s,mode==Mode::Glide,horizontal);
         creative.tick(s,mode==Mode::Fly);
+        if (mode==Mode::NativeSeat || mode==Mode::Ride || mode==Mode::Sit) climb={};
+        else climb.tick(r,s,mode==Mode::Climb);
         if (mode==Mode::Glide && s.instant.group=="FIREWORK" && !first) carry.capture(displayed);
         auto use=[&](Clip const* c,double t) {
             if (!c) return;
@@ -1053,10 +1111,6 @@ struct MotionDriver {
                     if (glide.speed>.5) state.locomotion=name(intense);
                 }
                 glide.apply(p);
-            } else if (mode==Mode::Climb) {
-                auto c=r.clip("climbing");
-                climbTime=unit(climbTime+s.vertical*r.number("climbing","timer_scale",1.)*dt);
-                if (c) use(c,climbTime*length(*c));
             }
             if (land) {
                 airClock.advance(landTime,*land,inMotion,true);
@@ -1074,6 +1128,10 @@ struct MotionDriver {
                 }
             }
             if (!land) state.landing=0.;
+        }
+        if (climb.clip && climb.blend>1.e-4f && mode!=Mode::Fly && mode!=Mode::Glide) {
+            p=mix(p,climb.pose(),climb.weight());
+            if (mode==Mode::Climb) state.locomotion=name(climb.clip);
         }
         displayed=carry.apply(p,dt);
         return displayed;

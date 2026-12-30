@@ -326,7 +326,7 @@ class Controller {
         previous=current;
         if (driver.mode!=old) previousCart.apply(previous,1.f);
         bool exclusive=driver.mode==movement::MotionDriver::Mode::Crawl || driver.entry.variant!=dive::Variant::None;
-        bool changed=exclusive!=traversing;
+        bool changed=exclusive!=traversing || (driver.mode==Mode::Climb && old!=Mode::Climb);
         if (changed) {
             items={};
             status.item=status.held=status.reaction=status.equipment=status.emote={};

@@ -333,6 +333,51 @@ int main() {
     s.vertical=.3; step(); CHECK(st.locomotion=="swimming_underwater");
     s.dive.jump=true; step(); CHECK(st.locomotion=="swimming_vertical");
     s.dive.jump=false;
+    // ClimbMotion.cycleDelta and ClimbLayer.tick, Fluid & Foolish 1.0.2.
+    // Pushing into a ladder on the ground advances the clip even before
+    // the first upward tick. A small vertical correction must not jitter it.
+    {
+        movement::Climb layer;
+        movement::Rules rules(bundle);
+        Sample input;
+        input.directionMagnitude=1.;input.right=.033;input.vertical=.0008;
+        layer.tick(rules,input,true);
+        CHECK(layer.clip==rules.clip("climbing"));
+        CHECK(std::abs(layer.time-.04)<1.e-6 && std::abs(layer.weight()-.235169381)<1.e-6);
+        input.directionMagnitude=0.;
+        layer.tick(rules,input,true);
+        CHECK(std::abs(layer.time-.0532)<1.e-6 && std::abs(layer.weight()-.836920023)<1.e-6);
+        input.grounded=false;input.vertical=.003;
+        layer.tick(rules,input,true);
+        CHECK(layer.weight()==1. && std::abs(layer.time-.0532)<1.e-6 && layer.playback==0.f);
+        input.vertical=-.15;
+        layer.tick(rules,input,true);
+        CHECK(std::abs(layer.time+.0068)<1.e-6);
+        auto angle=layer.pose().get(Bone::RightArm,Component::Rotation);
+        auto expected=movement::frame(layer.clip,.9932).get(Bone::RightArm,Component::Rotation);
+        for (unsigned j=0;j<3;++j) CHECK(std::abs(angle[j]-expected[j])<1.e-4);
+        layer.tick(rules,input,false);
+        CHECK(std::abs(layer.time+.0668)<1.e-6 && std::abs(layer.weight()-.896484375)<1.e-6);
+        layer.tick(rules,input,false);
+        CHECK(layer.weight()==.5);
+        for (int j=0;j<3;++j) layer.tick(rules,input,false);
+        CHECK(!layer.clip && layer.time==0.f);
+        // Alternate pack with a longer clip and a different timer policy.
+        Bundle other;
+        auto& asc=other.clips["steps"];
+        asc.id="steps";asc.duration=1.25;asc.loop=Loop::Repeat;
+        auto& controls=other.compat["defaults"]["animations"]["climbing"];
+        controls={{"pose","steps"},{"timer_effect","VERTICAL-Delta"},{"timer_scale",8.}};
+        movement::Rules alternate(other);
+        input.vertical=.2;
+        layer.tick(alternate,input,true);
+        CHECK(layer.clip==&asc && std::abs(layer.time-.08)<1.e-6);
+        controls.erase("timer_effect");
+        input.vertical=-.13;
+        layer.tick(alternate,input,true);
+        CHECK(std::abs(layer.time-.13)<1.e-6 && layer.playback==1.f);
+    }
+
     s.climbing=true; step(); CHECK(st.locomotion=="climbing_up");
     s.flying=true; step(); CHECK(st.locomotion=="creative_fly_pose");
     s.gliding=true; step(); CHECK(st.locomotion=="elytra_loop");
