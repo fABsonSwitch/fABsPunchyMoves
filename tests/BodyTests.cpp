@@ -260,6 +260,26 @@ void exercise(fixtures::Input nodes) {
         auto list=std::make_shared<host::SeenPlayers::List>();
         (*list)[42]={reinterpret_cast<std::uintptr_t>(&player),remote};
         host::peers[1].visible.store(list);
+        // Sprint touchdown reads the last successful draw. Replay and the
+        // local renderer can be at different fractions of the same tick.
+        Sample landing;
+        landing.actor=42;landing.tick=9;landing.dimension=3;
+        (*list)[42].nativeTick=8;
+        render.mFrameAlpha=.875f;
+        remote->previous.set(slot(Bone::LeftArm,Component::Rotation),{-5.,0.,0.});
+        for (float alpha:{0.f,.375f,-1.f}) {
+            (*list)[42].timeline={8,7,alpha,true};
+            Scope draw(&render,nullptr);
+            draw.apply(*component,joints);
+            assert(!draw.edits.empty());
+            auto expected=alpha<0.f?1.f:alpha;
+            assert(std::abs(raw(rig::LeftArm)[3]-(-5.f-24.f*expected))<.0001f);
+            assert(remote->previousDraw(landing)==expected);
+        }
+        unchanged();
+        (*list)[42].timeline={};
+        remote->previous=remote->current;
+        render.mFrameAlpha=1.f;
         for (int view:{0,1,2}) for (bool direct:{false,true}) {
             render.mClientInstance.view=view;
             unchanged();
@@ -571,7 +591,8 @@ void exercise(fixtures::Input nodes) {
     unchanged();
     {
         Pose pose;
-        auto stale=host::lookup({1,42,8,3,.5f},pose);
+        Frame request{1,42,8,3,.5f};
+        auto stale=host::lookup(request,pose);
         assert(stale);
         receipt=publish();
         stale->store(.5f);

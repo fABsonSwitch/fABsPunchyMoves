@@ -85,7 +85,9 @@ struct Frame {
 // The timestamp and draw acceptance travel together. An alpha of zero
 // is a valid draw at the start of a tick. Only -1 means no accepted draw.
 using Receipt=std::shared_ptr<std::atomic<float>>;
-using Lookup = Receipt (*)(Frame const&, Pose&) noexcept;
+// The lookup returns the sampled replay fraction in Frame::alpha. Only a
+// successful draw commits that fraction for the next touchdown.
+using Lookup = Receipt (*)(Frame&, Pose&) noexcept;
 
 // The callback returns a fully composed model-space pose. It must not advance
 // the simulation when called more than once for one actor and render frame.

@@ -336,8 +336,7 @@ Poses::Timeline playbackTimeline() noexcept {
             bool(s.flags&(1u<<3)),bool(s.flags&(1u<<9)),&playbackTimeline,&playbackAction,&playbackBody};
 }
 
-body::Receipt lookup(body::Frame const& request,Pose& result) noexcept {
-    auto f=request;
+body::Receipt lookup(body::Frame& f,Pose& result) noexcept {
     if (f.slot>=slots || !running) return {};
     auto p=f.remote?peers[f.slot].find(f,&f.alpha):frames[f.slot].load();
 #ifdef PUNCHY_MOVES_TRACE
