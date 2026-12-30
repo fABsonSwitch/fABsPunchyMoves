@@ -275,6 +275,23 @@ void exercise(fixtures::Input nodes) {
             assert(grip(19,1)==(nodes.size()|256u));
             assert(hierarchy==fixtures::hierarchy && output[12]==-2.f && output[15]==1.f);
             assert(grip(19,2)==0 && grip(20,1)==0 && grip(19,1,654)==0);
+            // Both models may advance in one pass. An inactive local-only
+            // hierarchy must not redirect a remote weapon onto the torso.
+            auto first=remote->rig.drawn.load();
+            for (auto stockCount:{17u,22u,26u}) {
+                remote->rig.record({2,85,75});
+                assert(grip(19,2)==(75u|256u) && hierarchy==85);
+                remote->rig.record({2,52,stockCount});
+                assert(grip(19,2)==(stockCount|256u) && hierarchy==52);
+                remote->rig.record({2,85,75});
+                assert(grip(19,2)==(stockCount|256u) && hierarchy==52);
+                remote->rig.record({3,52,stockCount});
+                remote->rig.record({3,85,75});
+                assert(grip(19,2)==0 && grip(19,3)==(stockCount|256u) && hierarchy==52);
+                remote->rig.record({4,85,75});
+                assert(grip(19,3)==0 && grip(19,4)==(75u|256u) && hierarchy==85);
+            }
+            remote->rig.drawn.store(first);
 
             assert(std::abs(raw(rig::LeftArm)[3]+29.f)<1.e-4f);
             draw.submitFace();assert(!face::submissions);

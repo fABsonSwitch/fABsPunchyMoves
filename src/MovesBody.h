@@ -10,6 +10,18 @@ namespace punchy_moves::body {
 struct RemoteRig {
     struct Draw { std::int64_t serial{}; int hierarchy{}; std::uint32_t count{}; };
     std::atomic<Draw> drawn{Draw{}};
+
+    // Epic Fight also evaluates its 75-bone hierarchy for remote players,
+    // but its third-person controller selects that rig only for the owner.
+    // Prefer the stock draw in either callback order. A jointed-only pack
+    // can still supply its own rig on a frame without a stock draw.
+    void record(Draw candidate) noexcept {
+        auto seen=drawn.load();
+        do {
+            if (candidate.serial==seen.serial && candidate.count==75 &&
+                (seen.count==17 || seen.count==22 || seen.count==26)) return;
+        } while (!drawn.compare_exchange_weak(seen,candidate));
+    }
 };
 
 struct Frame {

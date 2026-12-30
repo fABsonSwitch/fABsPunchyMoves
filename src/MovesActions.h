@@ -57,6 +57,7 @@ struct Action {
     std::array<double, 4> influence{-1., -1., -1., -1.};
     std::array<std::optional<double>, bones> perBone{};
     std::vector<Overlay> overlays;
+    Clip const* underlay{};
     bool finished(double elapsed) const {
         return clip && !holdLast && (greeting || clip->loop == Loop::Once) && elapsed >= length(*clip);
     }
@@ -80,6 +81,14 @@ struct Action {
             modelSpace(extra, o.clip->id=="idle");
             overlay(top, extra, Mode::Additive, o.mask);
         }
+        if (underlay) {
+            // over_idle adds the final frame once, in model space, even
+            // for an airborne strike where the standing pose is disabled.
+            auto idle=sample(*underlay,length(*underlay),false,false,true);
+            modelSpace(idle,underlay->id=="idle");
+            Mask all;
+            overlay(top,idle,Mode::Additive,all.set());
+        }
         Pose target = base;
         if (seat) {
             // The action layer runs on the captured seated pose. Rotations
@@ -91,7 +100,7 @@ struct Action {
                         if (track.bone==boneNames[index]) return true;
                     return false;
                 };
-                if (written(clip)) return true;
+                if (written(clip) || written(underlay)) return true;
                 for (auto const& part:overlays) if (part.mask[index] && written(part.clip)) return true;
                 return false;
             };
@@ -177,7 +186,7 @@ inline double setting(Document const& data, std::string const& key, double fallb
 }
 inline double fraction(double value) { return std::clamp(value, 0., 1.); }
 inline double influence(double value) { return fraction(value > 1. ? value/100. : value); }
-inline std::optional<Action> bind(Bundle const& bundle, Document spec, Request const& request) {
+inline std::optional<Action> bind(Bundle const& bundle, Document spec, Request const& request, bool& overIdle) {
     if (auto choices = find(spec, "variants")) {
         if (!choices->is_array() || choices->empty()) return {};
         Document selected = choices->at(request.variant % choices->size());
@@ -197,6 +206,8 @@ inline std::optional<Action> bind(Bundle const& bundle, Document spec, Request c
         merge(spec, selected);
     }
     if (!spec.contains("clip")) return {};
+    if (auto flag=find(spec,"over_idle"))
+        overIdle=flag->is_boolean()?flag->get<bool>():flag->is_number() && number(*flag)>.5;
     Action action;
     action.family = request.group + "/" + request.action + "/" + request.phase;
     action.clip = resolve(bundle, spec.at("clip").get<std::string>(), request.hand);
@@ -258,7 +269,13 @@ inline std::optional<Action> action(Bundle const& bundle, Request const& request
     } else entry = find(rules.at("defaults").at("animations"), request.action);
     if (!entry) return {};
     detail::merge(spec, *entry);
-    return detail::bind(bundle, std::move(spec), request);
+    bool overIdle=false;
+    auto bound=detail::bind(bundle,std::move(spec),request,overIdle);
+    if (bound && overIdle && !request.action.starts_with("idle") && !request.action.starts_with("equip") &&
+        animations && find(*animations,"idle")) {
+        if (auto idle=action(bundle,{request.group,"idle",request.hand,request.occupied})) bound->underlay=idle->clip;
+    }
+    return bound;
 }
 inline std::optional<Action> emote(Bundle const& bundle, std::string_view id, double fade = 0) {
     auto const& emotes = bundle.compat.at("emotes");

@@ -299,7 +299,7 @@ struct Scope {
             edit.inheritHead(i,bones[index]);
             put(*bones[index].mTransform,result.target[i]);
         }
-        if (remote && accepted) accepted->drawn.store({frame,int(key),std::uint32_t(n)});
+        if (remote && accepted) accepted->record({frame,int(key),std::uint32_t(n)});
         applied->store(request.alpha);
         if (result.layout.kind==rig::Kind::Stock) ++stock; else ++epic;
         for (auto p:{rig::LeftItem,rig::RightItem})

@@ -27,6 +27,42 @@ int main() {
     std::string bytes((std::istreambuf_iterator<char>(std::cin)),{});
     auto bundle=parse(bytes);
     {
+        // Fluid & Foolish authors Mace actions as deltas from the last idle frame.
+        for (bool occupied:{false,true}) for (Hand hand:{Hand::Right,Hand::Left}) {
+            auto idle=action(bundle,{"MACE","idle",hand,occupied});
+            CHECK(idle && !idle->underlay);
+            auto item=hand==Hand::Right?Bone::RightItem:Bone::LeftItem;
+            auto i=slot(item,Component::Position);
+            for (auto verb:{"charge","slam","attack"}) {
+                auto a=action(bundle,{"MACE",verb,hand,occupied});
+                CHECK(a && a->underlay==idle->clip);
+                auto frame=a->compose({},.1);
+                CHECK(frame.authored[i] && std::abs(frame.value[i][0]-(hand==Hand::Right?2.:-2.))<1.e-6);
+                Player player;
+                CHECK(player.play(*a,Priority::Item) && player.overIdle() && player.authors(item));
+                Pose held,walk;
+                held.set(i,{10.,0.,0.});
+                walk.set(i,{.5,0.,0.});
+                auto t=std::max(.05,a->fade);
+                auto result=player.update(held,t,Motion::Walking,{},nullptr,&walk);
+                CHECK(result.value[i]==a->compose(walk,t,Motion::Walking).value[i]);
+                player.reset();
+                CHECK(!player.overIdle());
+            }
+        }
+        Bundle alternate=bundle;
+        auto& settings=alternate.compat["item_groups"]["MACE"]["sequence"]["defaults"];
+        settings["over_idle"]=false;
+        auto a=action(alternate,{"MACE","charge"});
+        CHECK(a && !a->underlay);
+        settings["over_idle"]=1.;
+        a=action(alternate,{"MACE","charge"});
+        CHECK(a && a->underlay);
+        alternate.compat["item_groups"]["MACE"]["animations"].erase("idle");
+        a=action(alternate,{"MACE","charge"});
+        CHECK(a && !a->underlay);
+    }
+    {
         // Separate movement, observation and lifetime for each player.
         auto source=std::make_shared<Bundle const>(bundle);
         host::SeenPlayers world;

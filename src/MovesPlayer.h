@@ -157,12 +157,16 @@ public:
     }
     double time() const noexcept { return stages.empty() ? 0. : stages.back().age; }
     Clip const* current() const noexcept { return stages.empty() ? nullptr : stages.back().action.clip; }
+    bool overIdle() const {
+        for (auto const& stage:stages) if (stage.action.underlay) return true;
+        return false;
+    }
     bool authors(Bone bone) const {
         auto has=[bone](Clip const* clip) {
             if (clip) for (auto const& t:clip->tracks) if (t.bone==boneNames[size_t(bone)]) return true;
             return false;
         };
-        if (has(current())) return true;
+        if (has(current()) || (!stages.empty() && has(stages.back().action.underlay))) return true;
         if (!stages.empty()) for (auto const& o:stages.back().action.overlays)
             if (o.mask[size_t(bone)] && has(o.clip)) return true;
         return false;
@@ -224,7 +228,12 @@ public:
         return true;
     }
     Pose update(Pose const& base, double seconds, Motion motion = Motion::Standing,
-                EmoteContext const& context = {},Pose const* seat=nullptr) {
+                EmoteContext const& context = {},Pose const* seat=nullptr,Pose const* motionBase=nullptr) {
+        // Keep the normal held pose for entrance and recovery. For the
+        // actual over_idle layer, retain only the underlying locomotion.
+        auto layer=[&](Action const& a,double t) {
+            return a.compose(a.underlay && motionBase?*motionBase:base,t,motion,seat);
+        };
         lastFade={};
         if (owner==Priority::Foreign) return base;
         if (!std::isfinite(seconds) || seconds<0) seconds=0;
@@ -249,7 +258,7 @@ public:
                 }
             } else if (active.finished(time())) {
                 carryTime=time()-end;
-                if (active.fade>0.) carry.capture(active.compose(base,end,motion,seat),1./active.fade);
+                if (active.fade>0.) carry.capture(layer(active,end),1./active.fade);
                 clear();
             }
         }
@@ -270,7 +279,7 @@ public:
             if (current()->loop!=Loop::Repeat) weight*=smoother((length(*current())-time())*3.);
             addOneShot(output,delta,weight);
         } else for (auto const& s:stages) {
-            Pose target=s.action.compose(base,s.age,motion,seat);
+            Pose target=layer(s.action,s.age);
             output=mix(output,target,s.fade>0. ? smooth(s.age/s.fade) : 1.);
         }
         displayed=carry.apply(output,carryTime);

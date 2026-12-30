@@ -269,9 +269,10 @@ struct ItemDriver {
         if (passenger) seat=base;
         auto seated=passenger?&*seat:nullptr;
         auto pose=held.update(base,dt,state.motion,{},seated);
-        base=mix(base,pose,smoother(heldWeight));
-        surface.apply(b,base);
-        base=applyActions(state,base,s.flying || s.gliding,seated);
+        pose=mix(base,pose,smoother(heldWeight));
+        surface.apply(b,pose);
+        if (actions.overIdle()) surface.apply(b,base);
+        base=applyActions(state,pose,s.flying || s.gliding,seated,&base);
         base=equipment.worn(base,state.motion);
         state.equipment=equipment.active();
         state.held=heldWeight>0.?name(held.current()):std::string_view{};
@@ -286,7 +287,7 @@ struct ItemDriver {
             }
         }
     }
-    Pose applyActions(ControllerState& state,Pose base,bool flight=false,Pose const* seat=nullptr) {
+    Pose applyActions(ControllerState& state,Pose base,bool flight=false,Pose const* seat=nullptr,Pose const* motionBase=nullptr) {
         auto clip=actions.current();
         double step=dt;
         // Java controls the lifespan of a layer independently of the file's
@@ -298,7 +299,7 @@ struct ItemDriver {
             step=std::clamp(length(*clip)-actions.time()-1.e-7,0.,dt);
         if (clip && sustained.empty() && clip->loop!=Loop::Once && actions.time()+dt>=length(*clip))
             actions.stop(Priority::Item,.12);
-        auto action=actions.update(base,step,state.motion,{},seat);
+        auto action=actions.update(base,step,state.motion,{},seat,motionBase);
         if (flight && swing) {
             // Keep flight's bank, head compensation and legs throughout
             // the swing, including the final transition back to idle.
