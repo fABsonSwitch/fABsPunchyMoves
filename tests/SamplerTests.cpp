@@ -110,6 +110,39 @@ static void emoteOverlay() {
     }
     assert(!player.current());
 }
+static void partialGreeting() {
+    Clip c;
+    c.duration=1.;
+    c.tracks={{"right_arm","rotation",{{0.,{0.,0.,0.},{0.,0.,0.},Curve::Linear},
+                                    {.025,{85.,44.,-82.},{85.,44.,-82.},Curve::Linear},
+                                    {.05,{0.,0.,0.},{0.,0.,0.},Curve::Linear}}}};
+    Action a;
+    a.clip=&c;
+    a.greeting=true;
+    a.additive=true;
+    Pose base;
+    base.set(axis,{4.,-2.,3.});
+    Player player;
+    assert(player.trigger(a,{}));
+    auto end=player.update(base,.05);
+    GreetingWindow window{{},player.greetingClock(end)};
+    assert(window.active());
+    auto values=window.at(base,end,.5).value[axis];
+    assert(near(values[0],4.+85.*smoother(.2)));
+    assert(near(values[1],-2.+44.*smoother(.2)));
+    assert(near(values[2],3.-82.*smoother(.2)));
+    assert(window.at(base,end,0.).value==base.value);
+    assert(window.at(base,end,1.).value==end.value);
+    auto copied=end;
+    copied.set(axis,{1.,2.,3.});
+    assert(!player.greetingClock(copied).clip);
+    auto interrupted=player.update(base,.05,Motion::Walking);
+    assert(!player.greetingClock(interrupted).clip);
+    window.start=window.finish;
+    window.finish={};
+    assert(!window.active());
+    assert(window.at(base,end,.5).value==mix(base,end,.5).value);
+}
 static void transitions() {
     Clip c;
     c.duration=1.;
@@ -295,6 +328,7 @@ int main() {
     transforms();
     ownership();
     emoteOverlay();
+    partialGreeting();
     transitions();
     std::string bytes((std::istreambuf_iterator<char>(std::cin)), {});
     if (!bytes.empty()) supplied(parse(bytes));

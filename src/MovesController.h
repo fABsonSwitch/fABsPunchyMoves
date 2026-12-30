@@ -298,6 +298,7 @@ class Controller {
     ControllerState status;
     Sample last;
     Pose previous,current;
+    GreetingWindow greeting;
     bool traversing{};
 
     void tick(Bundle const& b,Sample const& s) {
@@ -313,6 +314,9 @@ class Controller {
             traversing=exclusive;
         }
         current=exclusive?items.traversal(b,s,last,status,base):items.tick(b,s,last,status,base,first || changed);
+        greeting.start=greeting.finish;
+        greeting.finish=items.greetings.greetingClock(current);
+        if (first) greeting.start=greeting.finish;
         current.aim=previous.aim;
         current.aim.tick(items.consuming,items.scope,driver.glide.rotate.blend);
         if (first) {
@@ -324,12 +328,26 @@ class Controller {
     }
 public:
     void reset() { *this=Controller{}; }
+    // Expose only self-contained render frames. A borrowed bundle is
+    // usable by synchronous callers, never by a deferred draw.
+    GreetingWindow greetingWindow() const noexcept {
+        if (!greeting.sourceOwner || greeting.sourceOwner.get()!=source || !greeting.active()) return {};
+        return greeting;
+    }
     bool emotePlaying() const noexcept { return items.greetings.emotePlaying(); }
     ControllerState const& state() const noexcept { return status; }
     // An input event belongs to a simulation step. A repeated render or
     // duplicate player callback within the current tick cannot consume it.
     bool advances(Bundle const& b,Sample const& s) const noexcept {
         return source!=&b || s.actor!=last.actor || s.dimension!=last.dimension || s.tick!=last.tick;
+    }
+    Pose pose(std::shared_ptr<Bundle const> const& owner,Sample const& s,float partial) {
+        if (!owner) { reset();return {}; }
+        // Retain the old bundle until the reset on source change. Its
+        // address cannot be recycled while this controller still uses it.
+        auto out=pose(*owner,s,partial);
+        if (source && !greeting.sourceOwner) greeting.sourceOwner=owner;
+        return out;
     }
     Pose pose(Bundle const& b,Sample const& s,float partial) {
         if (s.foreign || s.spectator || !std::isfinite(s.forward) || !std::isfinite(s.right) ||
@@ -349,7 +367,7 @@ public:
             for (std::int64_t i=1;i<delta;++i) { ++gap.tick; tick(b,gap); }
         }
         if (!source || delta>0) tick(b,s);
-        return mix(previous,current,std::isfinite(partial)?detail::fraction(partial):1.);
+        return greeting.at(previous,current,std::isfinite(partial)?detail::fraction(partial):1.);
     }
 };
 } // namespace punchy_moves

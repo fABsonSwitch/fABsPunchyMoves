@@ -18,6 +18,53 @@ int main() {
     auto inputs=fixtures::skeletons();
     std::string bytes((std::istreambuf_iterator<char>(std::cin)),{});
     auto bundle=parse(bytes);
+    {
+        // Swapping an import must not re-use an old emote at the same
+        // actor/tick. A render callback may finish on the previous frame.
+        Controller live;
+        Sample x;
+        x.actor=101;
+        auto advance=[&](auto const& input) {
+            Pose first,last;
+            for(int i=0;i<18;++i) {
+                ++x.tick;
+                x.emote=i==10?"hello_b":"";
+                first=live.pose(input,x,0.f);
+                last=live.pose(input,x,1.f);
+            }
+            return std::pair{first,last};
+        };
+        std::shared_ptr<Bundle const> old=std::make_shared<Bundle>(bundle);
+        std::weak_ptr<Bundle const> lifetime=old;
+        auto [a,b]=advance(old);
+        auto frame=live.greetingWindow();
+        CHECK(frame.active() && frame.sourceOwner==old);
+        auto expected=live.pose(old,x,.5f);
+        CHECK(expected.value==frame.at(a,b,.5).value);
+        old.reset();
+        CHECK(!lifetime.expired());
+        std::shared_ptr<Bundle const> replacement=std::make_shared<Bundle>(bundle);
+        CHECK(live.advances(*replacement,x));
+        live.pose(replacement,x,.5f);
+        CHECK(!live.greetingWindow().active() && !live.emotePlaying());
+        CHECK(frame.at(a,b,.5).value==expected.value);
+        live.reset();
+        CHECK(!live.greetingWindow().active() && !lifetime.expired());
+        frame={};
+        CHECK(lifetime.expired());
+        advance(replacement);
+        CHECK(live.greetingWindow().active());
+        ++x.tick;
+        x.foreign=true;
+        CHECK(!live.pose(replacement,x,.5f).authored.any() && !live.greetingWindow().active());
+        x.foreign=false;
+        ++x.tick;
+        live.pose(replacement,x,.5f);
+        CHECK(!live.emotePlaying() && !live.greetingWindow().active());
+        advance(bundle);
+        CHECK(live.emotePlaying() && !live.greetingWindow().active());
+        live.reset();
+    }
     Controller controller;
     Sample s;
     auto const& st=controller.state();

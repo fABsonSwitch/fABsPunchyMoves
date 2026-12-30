@@ -2,6 +2,7 @@
 
 #include "MovesActions.h"
 #include <deque>
+#include <memory>
 #include <span>
 
 namespace punchy_moves {
@@ -78,9 +79,9 @@ struct Carry {
 
 // One-shot overlays add a signed Euler delta on each axis. Restrict that
 // rule to the overlay itself. Crossfades still interpolate full poses.
-inline void addOneShot(Pose& base,Pose const& part,double weight) {
+inline void addOneShot(Pose& base,Pose const& part,double weight,bool subtract=false) {
     if (!(weight>1.e-4)) return;
-    weight=std::min(weight,1.);
+    weight=std::min(weight,1.)*(subtract?-1.:1.);
     for (size_t i=0;i<slots;++i) if (part.authored[i]) {
         auto target=base.value[i];
         for (size_t j=0;j<3;++j) {
@@ -96,6 +97,42 @@ inline void addOneShot(Pose& base,Pose const& part,double weight) {
         base.set(i,target);
     }
 }
+
+// Fast emotes can cross multiple authored keys between two player ticks.
+// Sample their animation clock before applying the weighted Euler overlay.
+// Retargets, interruptions and layered equipment keep the ordinary blend.
+struct GreetingWindow {
+    struct Clock {
+        Clip const* clip{};
+        double time{},blend{};
+        void apply(Pose& to,bool subtract=false) const {
+            double w=smoother(blend);
+            if (clip->loop!=Loop::Repeat) w*=smoother((length(*clip)-time)*3.);
+            if (!(w>1.e-4)) return;
+            auto part=sample(*clip,time,false,false,true);
+            modelSpace(part,clip->id=="idle");
+            addOneShot(to,part,w,subtract);
+        }
+    };
+    Clock start,finish;
+    // A snapshot pins the immutable source of both clocks. A render
+    // callback may still own a frame after the host has exited a world.
+    std::shared_ptr<Bundle const> sourceOwner{};
+    bool active() const {
+        return finish.clip && ((start.clip==finish.clip && finish.time>=start.time) ||
+                               (!start.clip && finish.time<=.050001 && finish.blend<=.400001));
+    }
+    Pose at(Pose const& first,Pose const& last,double alpha) const {
+        if (!active() || !(alpha>0. && alpha<1.)) return mix(first,last,alpha);
+        auto a=first,b=last;
+        if (start.clip) start.apply(a,true);
+        finish.apply(b,true);
+        auto result=mix(a,b,alpha);
+        Clock cur{finish.clip,std::lerp(start.time,finish.time,alpha),std::lerp(start.blend,finish.blend,alpha)};
+        cur.apply(result);
+        return result;
+    }
+};
 
 class Player {
     struct Stage {
@@ -128,6 +165,12 @@ public:
     }
     bool expiresIn(double seconds) const {
         return !stages.empty() && stages.back().action.finished(time()+seconds);
+    }
+    GreetingWindow::Clock greetingClock(Pose const& result) const {
+        if (owner!=Priority::Emote || stages.size()!=1 || carry.active ||
+            stages.front().action.holdLast || stages.front().action.reverse ||
+            displayed.value!=result.value || displayed.authored!=result.authored) return {};
+        return {current(),std::min(length(*current()),time()),greetingBlend};
     }
     bool emotePlaying() const {
         return owner==Priority::Emote && current() && time()<length(*current());

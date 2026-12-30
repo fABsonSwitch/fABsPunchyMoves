@@ -36,6 +36,7 @@ struct Poses {
     int tick{},dimension{},main{-1},off{-1};
     mutable std::atomic_bool applied{};
     Pose previous,current;
+    GreetingWindow greeting;
     climb::State wall;
     turn::Steps step;
 };
@@ -65,7 +66,7 @@ body::Receipt lookup(body::Frame const& f,Pose& result) noexcept {
         trace::write("Tick difference",p->tick,f.tick,p->actor,f.actor);
 #endif
     if (!p || p->actor!=f.actor || p->tick!=f.tick || p->dimension!=f.dimension) return {};
-    result=mix(p->previous,p->current,f.alpha);
+    result=p->greeting.at(p->previous,p->current,f.alpha);
     // An old draw must never claim ownership of a newer actor or tick.
     if (!result.authored.any()) return {};
     if (f.turn) *f.turn=p->wall.offset(f.alpha)+p->step.offset(f.alpha);
@@ -88,7 +89,7 @@ std::uint32_t heldMatrix(std::uint32_t sub,std::uint64_t actor,int tick,int dime
         !animationAvailable()) return 0;
     auto bone=hand?Bone::LeftItem:Bone::RightItem;
     auto i=slot(bone,Component::Position);
-    auto pose=mix(p->previous,p->current,alpha);
+    auto pose=p->greeting.at(p->previous,p->current,alpha);
     if (!pose.authored[i] && !pose.authored[i+1] && !pose.authored[i+2]) return 0;
     auto const& pos=pose.value[i];
     auto const& rot=pose.value[i+1];
@@ -224,8 +225,9 @@ void advance(LocalPlayer& player) {
         auto next=std::make_shared<Poses>();
         next->actor=s.actor; next->tick=s.tick; next->dimension=s.dimension;
         next->main=s.equipment.main;next->off=s.equipment.off;
-        next->previous=c.pose(*pack,s,0.f);
-        next->current=c.pose(*pack,s,1.f);
+        next->previous=c.pose(pack,s,0.f);
+        next->current=c.pose(pack,s,1.f);
+        next->greeting=c.greetingWindow();
         if (s.riding.empty()) {
             auto old=frames[slot].load();
             bool resume=old && old->actor==s.actor && old->dimension==s.dimension && old->tick<=s.tick;
