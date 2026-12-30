@@ -65,6 +65,77 @@ int main() {
         CHECK(live.emotePlaying() && !live.greetingWindow().active());
         live.reset();
     }
+    {
+        // Fluid & Foolish 1.0.2 matches the start of jump-landing to sample
+        // 80 of 96 across the first 0.7 s. Long hops must hold there.
+        using namespace movement;
+        Rules rules(bundle);
+        MotionDriver driver;
+        ControllerState state;
+        Sample player;
+        auto tick=[&](bool first=false) { return driver.tick(rules,player,state,first); };
+        tick(true);
+        player.grounded=false;player.vertical=.04;
+        tick();CHECK(!driver.jump);
+        player.grounded=true;player.vertical=0.;tick();
+        player.grounded=false;player.vertical=.4;
+        tick();CHECK(driver.jump && driver.contact);
+        CHECK(std::abs(driver.airClock.weight(*driver.jump,driver.jumpTime,false)-.16308002)<.000001);
+        player.vertical=.01;
+        for (int i=0;i<28;++i) tick();
+        CHECK(state.locomotion=="jumping" && std::abs(driver.jumpTime-.5833333)<1.e-6);
+        player.grounded=true;player.vertical=0.;tick();
+        CHECK(state.transition=="jump-landing" && driver.additiveLanding && state.landing==1.);
+        CHECK(std::abs(driver.airClock.weight(*driver.land,driver.landTime,true)-.05792)<1.e-6);
+        for (int i=0;i<11;++i) tick();
+        CHECK(std::abs(driver.airClock.weight(*driver.land,driver.landTime,true)-.014318767)<1.e-6);
+        tick();CHECK(!driver.land && state.transition.empty());
+        // A sprint flag without motion still selects the stationary family.
+        player.sprint=true;
+        player.grounded=false;player.vertical=.35;tick();
+        CHECK(state.locomotion=="jumping" && driver.contact);
+        player.grounded=true;player.vertical=0.;tick();
+        player.forward=.28;
+        for (int i=0;i<20;++i) tick();
+        for (auto leg:{"hoprunning_right","hoprunning_left"}) {
+            player.grounded=false;player.vertical=.35;tick();
+            CHECK(state.locomotion==leg && !driver.contact && std::isinf(driver.airClock.hold));
+            CHECK(driver.airClock.blend==1.);
+            player.vertical=-.39;
+            for (int i=0;i<9;++i) tick();
+            player.grounded=true;player.vertical=0.;tick();
+            CHECK(state.transition=="squash" && driver.additiveLanding);
+            CHECK(std::abs(state.landing-landingAmplitude(.39,5.))<1.e-6);
+            CHECK(std::abs(driver.airClock.weight(*driver.land,driver.landTime,true)-.31743997)<.000001);
+            for (int i=0;i<22;++i) tick();
+        }
+        player.sprint=false;player.grounded=false;
+        player.forward=0.;player.vertical=.25;tick();
+        player.vertical=-.9;player.projectedFall=10.;tick();CHECK(!driver.jump && state.fall>0.);
+        player.projectedFall=0.;player.grounded=true;player.vertical=0.;tick();
+        CHECK(state.transition=="squash" && state.landing==1.);
+        auto custom=bundle;
+        auto& options=custom.compat["defaults"]["animations"]["landing"];
+        options["additive"]=false;
+        options["light"]="sidestep_left";
+        options["medium"]="sidestep_right";
+        Rules other(custom);
+        CHECK(landingClip(other,1.,.11)->id=="sidestep_left");
+        CHECK(landingClip(other,1.,.62)->id=="sidestep_right");
+        CHECK(landingClip(other,1.,.98)->id=="squash");
+        CHECK(landingClip(other,4.,.11)->id=="sidestep_right");
+        CHECK(landingClip(other,8.,.11)->id=="squash");
+        MotionDriver alternate;
+        ControllerState extra;
+        Sample drop;
+        drop.grounded=false;drop.fallDistance=2.;drop.vertical=-.12;
+        alternate.tick(other,drop,extra,true);
+        drop.grounded=true;drop.vertical=0.;
+        alternate.tick(other,drop,extra,false);
+        CHECK(!alternate.additiveLanding && std::abs(extra.landing-.4)<1.e-6);
+        CHECK(landingAmplitude(0.,5.)==0. && landingAmplitude(.1,0.)==landingAmplitude(.1,5.));
+    }
+
     Controller controller;
     Sample s;
     auto const& st=controller.state();

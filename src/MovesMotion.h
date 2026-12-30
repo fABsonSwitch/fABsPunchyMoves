@@ -347,6 +347,81 @@ struct CreativeFlight {
     }
 };
 
+// Match an airborne pose to the first frame of its family-specific contact.
+// Score only bones named by the landing clip. The virtual waist contributes
+// its own channel as well as the transformed torso and arms.
+inline double airHold(Clip const& jump,Clip const* contact,double before) {
+    if (!contact || contact->tracks.empty()) return std::numeric_limits<double>::infinity();
+    Mask included;
+    for (auto const& track:contact->tracks) included.set(size_t(boneId(track.bone)));
+    auto snapshot=[](Clip const& clip,double seconds) {
+        auto pose=sample(clip,seconds,false,false,true);
+        auto i=slot(Bone::Waist,Component::Position);
+        auto pos=pose.value[i],rot=pose.value[i+1];
+        modelSpace(pose,clip.id=="idle");
+        pose.value[i]=pos;
+        pose.value[i+1]=rot;
+        return pose;
+    };
+    auto target=snapshot(*contact,0.);
+    auto limit=float(length(jump));
+    if (std::isfinite(before) && before>0.) limit=std::min(limit,float(before));
+    float result=limit,best=std::numeric_limits<float>::max();
+    for (int step=0;step<=96;++step) {
+        auto time=limit*step/96.f;
+        auto pose=snapshot(jump,time);
+        float score{};
+        for (size_t bone=0;bone<bones;++bone) if (included[bone]) {
+            for (size_t axis=0;axis<3;++axis) {
+                float pos=float(pose.value[bone*3][axis])-float(target.value[bone*3][axis]);
+                float rot=float(pose.value[bone*3+1][axis])-float(target.value[bone*3+1][axis]);
+                score+=rot*rot+16.f*pos*pos;
+            }
+        }
+        if (score<best-.0001f) { best=score; result=time; }
+    }
+    return result;
+}
+
+// The additive landing uses peak downward speed against the speed reached
+// after a reference drop. Distance alone must not strengthen a slow fall.
+inline double landingAmplitude(double downward,double distance) {
+    if (!std::isfinite(downward) || downward<=0.) return 0.;
+    if (!std::isfinite(distance) || distance<=0.) distance=5.;
+    double height{},speed{};
+    for (int tick=0;tick<1024 && height<distance;++tick) {
+        speed=(speed+.08)*double(.98f);
+        height+=speed;
+    }
+    return detail::fraction(downward/speed);
+}
+inline Clip const* landingClip(Rules const& r,double distance,double speed) {
+    auto heavy=std::max(.5,r.number("landing","heavy_distance",8.));
+    auto fast=std::max(.05,r.number("landing","heavy_velocity",.95));
+    auto medium=std::clamp(r.number("landing","medium_distance",4.),.5,heavy);
+    auto moderate=std::clamp(r.number("landing","medium_velocity",.58),.05,fast);
+    Clip const* clip=nullptr;
+    if (distance>=heavy || speed>=fast) clip=r.clip("landing","heavy");
+    if (!clip && (distance>=medium || speed>=moderate)) clip=r.clip("landing","medium");
+    if (!clip) clip=r.clip("landing","light");
+    return clip?clip:r.clip("landing");
+}
+struct AirClock {
+    double blend{},hold{};
+    void advance(double& time,Clip const& clip,bool moving,bool landing) {
+        auto rate=landing?(moving?8.:4.):(moving?10.:6.);
+        blend=std::min(1.,blend+dt*rate);
+        double limit=landing?length(clip):std::min(length(clip),hold);
+        time=std::min(limit,time+dt);
+    }
+    double weight(Clip const& clip,double time,bool landing) const {
+        double gain=smoother(blend);
+        if (landing && clip.loop!=Loop::Repeat) gain*=smoother((length(clip)-time)/(5./24.));
+        return gain;
+    }
+};
+
+
 struct MotionDriver {
     enum class Mode { Ground, Air, Climb, Crawl, Swim, Fly, Glide, Sit, Ride, NativeSeat };
     Mode mode{Mode::Ground};
@@ -354,6 +429,12 @@ struct MotionDriver {
     dive::Entry entry;
     Clip const* jump{};
     Clip const* land{};
+    Clip const* contact{};
+    Clip const* cachedJump{};
+    Clip const* cachedContact{};
+    double cachedTime{},landingMotion{};
+    AirClock airClock;
+    bool additiveLanding{};
     Glide glide;
     CreativeFlight creative;
     Swim swim;
@@ -400,6 +481,9 @@ struct MotionDriver {
                            old==Mode::Ground && !jump && !land);
         double horizontal=std::hypot(s.forward,s.right);
         double speed=std::hypot(horizontal,s.vertical);
+        bool inMotion=horizontal>.0125 || s.directionMagnitude>.05;
+        bool input=s.hasAxes?std::abs(s.inputForward)+std::abs(s.inputRight)>=.01:inMotion;
+        landingMotion=approach(landingMotion,input && (mode==Mode::Ground || mode==Mode::Air)?1.:0.,5.);
         glide.tick(r,s,mode==Mode::Glide,horizontal);
         creative.tick(s,mode==Mode::Fly);
         if (mode==Mode::Glide && s.instant.group=="FIREWORK" && !first) carry.capture(displayed);
@@ -440,11 +524,37 @@ struct MotionDriver {
             }
         }
         if (mode==Mode::Air) {
-            if (!first && old==Mode::Ground && s.vertical>.01) {
-                foot=!foot;
-                auto type=s.sprint?"running":horizontal>.0125?"moving":"idle";
-                jump=r.jump(type,foot?"right":"left");
-                jumpTime=0.;
+            if (!first && old==Mode::Ground && s.vertical>.04) {
+                auto type=inMotion && s.sprint?"running":inMotion?"moving":"idle";
+                auto chooseFoot=[&](char const* family) {
+                    auto clip=r.jump(family,foot?"left":"right");
+                    return clip?clip:r.jump(family,foot?"right":"left");
+                };
+                jump=chooseFoot(type);
+                if (!jump && inMotion && s.sprint) {
+                    type="moving";
+                    jump=chooseFoot(type);
+                }
+                contact=jump?r.jump(type,"landing"):nullptr;
+                if (!jump) {
+                    jump=r.clip("jump",foot?"left":"right");
+                    if (!jump) jump=r.clip("jump",foot?"right":"left");
+                }
+                if (!contact) contact=r.clip("jump","landing");
+                if (jump) {
+                    foot=!foot;
+                    // The controller resets on a bundle swap. Repeated jumps in
+                    // this bundle reuse their match without another pose search.
+                    if (contact && (jump!=cachedJump || contact!=cachedContact)) {
+                        cachedJump=jump;
+                        cachedContact=contact;
+                        cachedTime=airHold(*jump,contact,r.number("jump","landing_before_seconds",.7));
+                    }
+                    bool handoff=inMotion && s.sprint && state.sprint>=.5 && !s.usingItem && !s.attack && !s.mining;
+                    airClock={handoff?1.:0.,contact?cachedTime:std::numeric_limits<double>::infinity()};
+                    if (handoff) carry.capture(displayed,8.);
+                    jumpTime=0.;
+                }
             }
             deepest=std::max(deepest,s.fallDistance);
             fastest=std::max(fastest,-s.vertical);
@@ -469,18 +579,27 @@ struct MotionDriver {
                     if (effect) state.transition=name(r.clip("falling","effect"));
                 }
             } else if (jump) {
-                jumpTime+=dt;
-                if (jumpTime<length(*jump)) use(jump,jumpTime);
-                else jump=nullptr;
+                airClock.advance(jumpTime,*jump,inMotion,false);
+                p=mix(p,frame(jump,jumpTime),airClock.weight(*jump,jumpTime,false));
+                state.locomotion=name(jump);
             }
         } else {
             if (mode==Mode::Ground && old==Mode::Air && !first) {
-                bool early=jump && jumpTime<r.number("jump","landing_before_seconds",.7) &&
-                           jump==r.jump("idle",foot?"right":"left");
-                land=early?r.jump("idle","landing"):r.clip("landing",deepest>=5.?"heavy":deepest>=3.?"medium":"light");
+                bool early=jump && contact && jumpTime<length(*jump) &&
+                           jumpTime<r.number("jump","landing_before_seconds",.7);
+                land=early?contact:landingClip(r,deepest,fastest);
+                if (inMotion) carry.capture(displayed,8.);
+                auto landing=detail::find(r.defaults,"landing");
+                additiveLanding=early || (landing && landing->value("additive",false));
+                airClock={};
                 landTime=0.;
-                state.landing=early?1.:detail::fraction(std::max(
-                    deepest/std::max(.01,r.number("landing","full_strength_distance",5.)),fastest/.8));
+                if (additiveLanding)
+                    state.landing=early?1.:landingAmplitude(fastest,r.number("landing","full_strength_distance",5.));
+                else {
+                    double full=r.number("landing","full_strength_distance",0.);
+                    double velocity=std::max(.01,r.number("landing","full_strength_velocity",.8));
+                    state.landing=full>0.?detail::fraction(std::max(deepest/full,fastest/velocity)):1.;
+                }
             }
             jump=nullptr; deepest=fastest=state.descent=state.fall=0.;
             if (mode==Mode::Swim) {
@@ -527,12 +646,18 @@ struct MotionDriver {
                 if (c) use(c,climbTime*length(*c));
             }
             if (land) {
-                landTime+=dt;
+                airClock.advance(landTime,*land,inMotion,true);
                 if (landTime>=length(*land)) land=nullptr;
                 else {
                     state.transition=name(land);
-                    if (land==r.jump("idle","landing")) p=mix(p,frame(land,landTime),smooth((length(*land)-landTime)/.15));
-                    else add(p,frame(land,landTime),state.landing);
+                    auto pose=frame(land,landTime);
+                    auto weight=airClock.weight(*land,landTime,true);
+                    if (additiveLanding) addOneShot(p,pose,state.landing*weight);
+                    else {
+                        auto target=state.landing>=1.?pose:mix({},pose,state.landing);
+                        addOneShot(target,p,landingMotion);
+                        p=mix(p,target,weight);
+                    }
                 }
             }
             if (!land) state.landing=0.;
