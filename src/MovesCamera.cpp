@@ -40,11 +40,7 @@ float fractionOfStep(float rate,float seconds,float alpha) {
     if (!(seconds>0.f) || alpha==0.f || alpha==1.f) return alpha;
     return std::expm1(-rate*seconds*alpha)/std::expm1(-rate*seconds);
 }
-struct Snapshot {
-    aim::Ray ray;
-    V eye;
-    int tick;
-};
+using aim::Snapshot;
 struct Frame {
     std::mutex rayLock;
     std::optional<Snapshot> rendered;
@@ -156,13 +152,16 @@ V eyeOf(::LocalPlayer const& player,float alpha) {
     return vec(player.getInterpolatedPosition(alpha))+(vec(player.getEyePos())-vec(player.getPosition()));
 }
 
+aim::Ray shoulderRay(Frame const& f,float alpha,Axes const& target,V eye) {
+    auto pose=f.at(alpha);
+    eye.y+=float(f.swimming.cameraShift(eye.y,alpha));
+    return {eye+target.offset(pose.current)*pose.fraction,target.forward};
+}
+
 void record(Frame& f,::LocalPlayer const& player,float alpha,Axes const& target,
             V camera,::mce::Camera& viewport,glm::mat4 const& view) {
     V eye=eyeOf(player,alpha);
-    auto pose=f.at(alpha);
-    auto pivot=eye;
-    pivot.y+=float(f.swimming.cameraShift(eye.y,alpha));
-    aim::Ray fallback{pivot+target.offset(pose.current)*pose.fraction,target.forward};
+    auto fallback=shoulderRay(f,alpha,target,eye);
     auto matrix=viewport.projectionMatrixStack->stack->empty()?std::optional<aim::Ray>{}:
                 aim::unproject(view,viewport.getProjectionMatrix());
     auto ray=aim::rendered(fallback,camera,matrix);
@@ -177,8 +176,10 @@ bool correct(Frame& f,::LocalPlayer& player,float alpha,aim::Reach reach,::HitRe
         snap=f.rendered;
     }
     auto eye=eyeOf(player,alpha);
-    if (!snap || !aim::current(snap->tick,f.tick,snap->eye,eye)) return false;
-    auto scan=aim::scan(snap->ray,eye,reach);
+    auto ray=aim::forPick(snap,f.tick,eye,[&] {
+        return shoulderRay(f,alpha,Axes(f.target(angles(player,alpha))),eye);
+    });
+    auto scan=aim::scan(ray,eye,reach);
     if (!scan) return false;
     auto& region=player.getDimension().getBlockSourceFromMainChunkSource();
     auto clip=[&](V from,V to,::ShapeType type) {
@@ -211,7 +212,7 @@ bool correct(Frame& f,::LocalPlayer& player,float alpha,aim::Reach reach,::HitRe
         ::HitResult miss{};
         miss.mType=HitResultType::NoHit;
         miss.mStartPos=native(scan->from);
-        miss.mRayDir=native(snap->ray.forward);
+        miss.mRayDir=native(ray.forward);
         miss.mPos=native(scan->to);
         solid=miss;
     }
@@ -450,15 +451,17 @@ void publish(unsigned slot,::LocalPlayer& player,Sample const& sample,
     }
     auto const& box=player.getAABB();
     f->width=box.max.x-box.min.x;
-    auto trace=[&](V a,V b)->std::optional<V> {
-        auto hit=region.clip(native(a),native(b),false,::ShapeType::CollisionForCamera,16,
+    auto clip=[&](V a,V b,::ShapeType type)->std::optional<V> {
+        auto hit=region.clip(native(a),native(b),false,type,int(glm::length(b-a)*2.f)+4,
             false,false,&player,[](::BlockSource const&,::Block const&,bool) { return true; },false);
         if (hit.mType==HitResultType::Tile) return vec(hit.mPos);
         return {};
     };
     eye.y+=float(swimming.cameraShift(eye.y,1.));
     s.advance(library,sample,settings,dt,eye,Axes(f->target(s.look)),f->fov,fence,
-              vec(box.min),vec(box.max),trace);
+              vec(box.min),vec(box.max),eyeOf(player,1.f),player.getPickRange(),
+              [&](V a,V b) { return clip(a,b,::ShapeType::Collision); },
+              [&](V a,V b) { return clip(a,b,::ShapeType::Outline); });
     f->output=s.output;
     // A world body pass can precede the first pivot query for this tick.
     // Pre-arm only if both ends of this transition step are inside the mask.

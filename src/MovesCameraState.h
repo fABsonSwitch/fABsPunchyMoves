@@ -169,6 +169,21 @@ template<class Trace> float clearance(V eye,Axes const& a,Lens l,Trace&& trace) 
     }
     return f>=1.f?1.f:std::max(0.f,f-std::min(.08f,.08f/span));
 }
+// CameraMixin first clips the neutral camera against colliders. Its
+// reticle then sees outlines, including blocks with no collision shape.
+// The reach check starts at the actual eye, not the swimming camera pivot.
+template<class Outline>
+float proximitySight(V from,V forward,V eye,float reach,V low,V high,Outline&& outline) {
+    if (!(reach>0.f && reach<=64.f)) return infinity;
+    float span=glm::length(from-eye)+reach+1.f;
+    if (!std::isfinite(span)) return infinity;
+    if (auto hit=outline(from,from+forward*span)) {
+        auto to=*hit-eye;
+        if (glm::dot(to,to)<=reach*reach)
+            return glm::length(*hit-glm::clamp(*hit,low,high));
+    }
+    return infinity;
+}
 inline float recover(float previous,float allowed,float dt) {
     if (!std::isfinite(allowed)) return 0;
     allowed=std::clamp(allowed,0.f,1.f);
@@ -288,9 +303,10 @@ struct State {
         if (!transition.active) { context={};initialized=false; }
         return lastView;
     }
-    template<class Trace>
+    template<class Trace,class Outline>
     void advance(Profiles const& p,Sample const& sample,Settings const& settings,float dt,
-                 V eye,Axes const& axes,float fov,bool fence,V low,V high,Trace&& trace) {
+                 V eye,Axes const& axes,float fov,bool fence,V low,V high,
+                 V physicalEye,float reach,Trace&& trace,Outline&& outline) {
         Lens goal=transition.lens(fov);
         bool moving=transition.moving();
         if (!moving) {
@@ -301,11 +317,7 @@ struct State {
                 // the camera retriggering itself as it changes position.
                 auto neutral=context.compose(config,true);
                 auto d=axes.offset(neutral)*clearance(eye,axes,neutral,trace);
-                auto start=eye+d;
-                if (auto hit=trace(start,start+axes.forward*(glm::length(d)+4.5f))) {
-                    if (glm::length(*hit-eye)<=4.5f)
-                        sight=glm::length(*hit-glm::clamp(*hit,low,high));
-                }
+                sight=proximitySight(eye+d,axes.forward,physicalEye,reach,low,high,outline);
             }
             context.update(p,settings,sample,dt,fence,sight);
             goal=context.compose(config);

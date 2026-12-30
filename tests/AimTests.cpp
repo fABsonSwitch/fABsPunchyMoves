@@ -113,6 +113,15 @@ void nativeRanges() {
 }
 
 void owners() {
+    // Before camera setup on this tick, do not restart picking from
+    // the player's eye. A still-valid rendered ray takes precedence.
+    a::Snapshot captured{{V(-2,1,-3),V(0,0,1)},V(0),20};
+    int calls=0;
+    auto current=[&] { ++calls;return a::Ray{V(-1,0,-2),V(1,0,0)}; };
+    CHECK(a::forPick(captured,21,V(0),current).origin==captured.ray.origin && !calls);
+    CHECK(a::forPick({},21,V(0),current).origin==V(-1,0,-2) && calls==1);
+    CHECK(a::forPick(captured,22,V(0),current).forward==V(1,0,0) && calls==2);
+    CHECK(a::forPick(captured,20,V(4,0,0),current).origin==V(-1,0,-2) && calls==3);
     for (int flags=0;flags<128;++flags)
         CHECK(a::eligible(flags&1,flags&2,flags&4,flags&8,flags&16,flags&32,flags&64)==(flags==6));
     CHECK(a::current(40,40,V(0),V(0)));

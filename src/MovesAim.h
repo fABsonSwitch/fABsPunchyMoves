@@ -50,6 +50,18 @@ inline bool current(int renderedTick,int tick,Point oldEye,Point eye) {
     auto elapsed=static_cast<long long>(tick)-renderedTick;
     return elapsed>=0 && elapsed<=1 && square(oldEye-eye)<=4.f;
 }
+struct Snapshot {
+    Ray ray;
+    Point eye;
+    int tick;
+};
+// CameraTargeting uses the current shoulder position and forward vector
+// until a center projection is available for this viewer.
+template<class Project>
+Ray forPick(std::optional<Snapshot> const& snap,int tick,Point eye,Project&& project) {
+    if (snap && current(snap->tick,tick,snap->eye,eye)) return snap->ray;
+    return project();
+}
 inline bool eligible(bool cursor,bool sameLocalView,bool playing,bool touch,
                      bool indirect,bool liquid,bool physicsWater) {
     return !cursor && sameLocalView && playing && !touch && !indirect && !liquid && !physicsWater;

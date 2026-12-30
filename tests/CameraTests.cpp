@@ -182,7 +182,42 @@ static void geometry() {
     CHECK(l.x==1.17f && l.depth==8 && l.y==-1.5f);
 }
 
+static void proximity(d::Profiles const& p) {
+    // A flower in front of the player responds to the reticle. It should
+    // not pull the physical camera into the back of the head.
+    cam::Settings settings;
+    settings.horizontal=settings.vertical=0.f;
+    Sample s;
+    d::State state;
+    state.transition.active=state.transition.requested=true;
+    state.transition.amount=1;
+    int collisions=0,outlines=0;
+    auto clear=[&](V,V)->std::optional<V> { ++collisions;return {}; };
+    auto flower=[&](V a,V b)->std::optional<V> {
+        ++outlines;
+        CHECK(close(a.z,-2.5f) && close(b.z,6.7f));
+        return V(0,0,.95f);
+    };
+    state.advance(p,s,settings,.05f,V(0),d::Axes({0,0}),70,false,V(-.3f),V(.3f),V(0),5.7f,clear,flower);
+    CHECK(collisions==10 && outlines==1);
+    CHECK(state.output.fraction==1.f && state.context.proximity.amount>0.f);
+    auto sight=[&](float depth,float reach) {
+        return d::proximitySight(V(0,.5f,-2.f),V(0,0,1),V(0),reach,V(-.3f),V(.3f),
+            [&](V,V end)->std::optional<V> {
+                CHECK(close(end.z,reach+std::sqrt(4.25f)-1.f));
+                return V(0,.5f,depth);
+            });
+    };
+    CHECK(!std::isfinite(sight(4.5f,4.5f)));
+    CHECK(close(sight(4.5f,5.7f),std::hypot(.2f,4.2f)));
+    CHECK(!std::isfinite(sight(5.7f,5.7f)));
+    CHECK(!std::isfinite(sight(1,0)));
+    CHECK(!std::isfinite(sight(1,d::infinity)));
+}
+
+
 static void contexts(d::Profiles const& p) {
+    proximity(p);
     cam::Settings settings;
     Sample s;
     d::Context c;
@@ -248,12 +283,12 @@ static void contexts(d::Profiles const& p) {
     state.transition.amount=1;
     auto miss=[](V,V)->std::optional<V> { return {}; };
     for (int i=0;i<100;++i)
-        state.advance(p,s,settings,.05f,V(0),d::Axes({0,0}),70,false,V(-1),V(1),miss);
+        state.advance(p,s,settings,.05f,V(0),d::Axes({0,0}),70,false,V(-1),V(1),V(0),4.5f,miss,miss);
     CHECK(close(state.output.current.depth,p.elytra.lens.depth));
     CHECK(state.output.fraction==1);
     s.gliding=false;s.climbing=true;
     for (int i=0;i<100;++i)
-        state.advance(p,s,settings,.05f,V(0),d::Axes({0,0}),70,false,V(-1),V(1),miss);
+        state.advance(p,s,settings,.05f,V(0),d::Axes({0,0}),70,false,V(-1),V(1),V(0),4.5f,miss,miss);
     CHECK(close(state.output.current.depth,p.ladder.lens.depth));
 }
 
