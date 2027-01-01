@@ -120,7 +120,12 @@ struct ItemDriver {
     }
     void route(Bundle const& b,Sample const& s,Sample const& prev,ControllerState const& st,
                bool first,bool change) {
-        bool same=!first && !change;
+        // Two bows or crossbows share an item ID. Changing between their
+        // slots ends a draw or hides a loaded projectile without a shot.
+        bool swapped=!s.left && !prev.left && s.slot!=prev.slot &&
+            (s.group=="BOW" || s.group=="CROSSBOW" || s.group=="SPEAR" || s.group=="TRIDENT");
+        bool same=!first && !change && !swapped;
+        if (swapped && !s.replayAge) useTicks=0;
         bool use=s.usingItem || s.shield;
         bool wasUse=same && (prev.usingItem || prev.shield);
         unsigned previous=useTicks;

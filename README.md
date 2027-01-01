@@ -4,6 +4,12 @@
 
 See your character run, jump, turn and land in third person. Use the shoulder camera to adjust your view or open the emote wheel to wave and dance. The preview includes the Fluid & Foolish 1.0.2 animation set adapted for Punchy! Moves 1.1+d.
 
+**Newest preview** · [v0.2.0-beta.5](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/tag/v0.2.0-beta.5) · [Windows client](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/download/v0.2.0-beta.5/fABsPunchyMoves-0.2.0-beta.5-client.zip) · [SHA-256](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/download/v0.2.0-beta.5/fABsPunchyMoves-0.2.0-beta.5-client.zip.sha256)
+
+**Stable release** · None yet.
+
+Switching between two crossbows no longer tells the animation controller to play a shot when you put away a loaded one. Switching bows, spears or tridents also clears the previous slot’s draw time. Loaded swaps still need an in-game check.
+
 ## Install the preview
 
 Use the **Windows x64 client** with **Minecraft Bedrock 1.26.60.5** and **LeviLamina 26.60.14**. Moves runs on its own. ModMenuBE is optional.
@@ -35,7 +41,7 @@ On upgrade, Moves replaces M with Home and L with Insert so maps and Lamium can 
 
 ## Playing with other mods
 
-[Punchy!](https://github.com/fABsonSwitch/fABsPunchy) adds first-person hands separately. Moves leaves combat animation to Epic Fight. With **Epic Fight 1.0.2**, Moves can animate the body in build mode, but yields the camera to Epic Fight even outside combat. Try Moves without Epic Fight to use the Moves camera. The camera handoff tested with a private **Epic Fight 1.0.3** build is unavailable in 1.0.2. See [compatibility and testing](GAPS.md) for details.
+[Punchy!](https://github.com/fABsonSwitch/fABsPunchy) adds first-person hands separately. Moves leaves combat animation to Epic Fight. With **Epic Fight 1.0.2**, Moves can animate the body in build mode, but yields the camera to Epic Fight even outside combat. **Epic Fight 1.0.3** supports camera handoff in build mode. See [compatibility and testing](GAPS.md) for details.
 
 ## Credits
 

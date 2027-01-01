@@ -471,6 +471,7 @@ Sample capture(LocalPlayer& p,Bundle const& bundle,bool epic) {
     bool muted=s.spectator || p.getItemUseDuration()>0 || blocking;
     bool breaking=p.mDestroyingBlock;
     int slot=p.getSelectedItemSlot(),id=token(main);
+    s.slot=slot;
     double yaw=s.yaw*(std::numbers::pi/180.);
     double hurtAngle=double(p.mHurtDir)*(std::numbers::pi/180.);
     std::lock_guard guard(lock);

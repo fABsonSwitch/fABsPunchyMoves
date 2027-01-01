@@ -1066,6 +1066,15 @@ int main() {
     s.usingItem=false; step(); CHECK(st.held=="crossbow_charged_right" && st.item.empty());
     s.charged=false; step(); CHECK(st.item=="crossbow_shoot_right");
     step(17); CHECK(st.item.empty());
+    s.slot=0; s.charged=true; step(); CHECK(st.item.empty());
+    s.charged=false; s.slot=1; step(); CHECK(st.held=="crossbow_idle_right" && st.item.empty());
+    s.charged=true; step(); s.charged=false; step(); CHECK(st.item=="crossbow_shoot_right");
+    start("BOW"); s.slot=0; s.usingItem=true; step(9);
+    s.usingItem=false; s.slot=1; step(); CHECK(st.item.empty());
+    start("TRIDENT"); s.slot=0; s.usingItem=true; step(19);
+    s.slot=1; step(); s.usingItem=false; step(); CHECK(st.item.empty());
+    start("TRIDENT"); s.left=true; s.slot=0; s.usingItem=true; step(12);
+    s.slot=1; s.usingItem=false; step(); CHECK(st.item=="trident_throw_left");
     start("SPEAR"); s.usingItem=true; step(21); CHECK(st.item=="spear");
     s.usingItem=false; step(); CHECK(st.item=="spear_lunge_var_1");
     {

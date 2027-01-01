@@ -92,6 +92,8 @@ struct Sample {
     double yaw{};
     float bodyYaw{};
     bool mainRocket{};
+    // Selected hotbar slot of the local player. Stays -1 for other players.
+    int slot{-1};
     // Control axes and displacement differ while coasting or pushing into a wall.
     double inputForward{},inputRight{},vehicleSpeed{-1.};
     bool hasAxes{},flightSprint{};
