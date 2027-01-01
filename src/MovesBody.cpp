@@ -144,8 +144,8 @@ struct Edit {
         if (capeIndex<0) {
             for (size_t i=0;i<bones.size();++i) {
                 auto& b=bones[i];
-                if (int(b.mParentBoneIndex)==pose.layout.index[rig::Body] &&
-                    rig::same(b.mName->getString(),"cape")) {
+                if (rig::capeOnBody({b.mName->getString(),int(b.mParentBoneIndex),int(b.mParentSkeletalHierarchyIndex),
+                                     get(*b.mDefaultTransform),{}},pose.layout,int(hierarchy))) {
                     capeIndex=int(i);
                     capeBefore=get(*b.mTransform);
                     break;

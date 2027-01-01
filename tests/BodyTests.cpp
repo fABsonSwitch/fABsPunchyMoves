@@ -607,10 +607,75 @@ void exercise(fixtures::Input nodes) {
     host::frames[1].store(nullptr);
     host::views.reset();
 }
+
+// The log of a real client lists every parent as -2 at the first evaluation.
+void cape(fixtures::Input nodes,int relation,bool reduced) {
+    Actor player;
+    BaseActorRenderContext render;
+    render.mClientInstance.active=&player;
+    RenderParams params{&player,&render};
+    BoneMap map;
+    auto component=std::make_shared<AnimationComponent>();
+    component->mBoneOrientations=&map;
+    component->mRenderParams=&params;
+    player.mAnimationComponent=component;
+    auto layout=rig::identify(nodes,fixtures::hierarchy);
+    size_t at=0;
+    while (nodes[at].name!="cosmetic") ++at;
+    auto& bone=nodes[at];
+    bone.name="cape";
+    bone.rest={0.f,-0.f,3.f,0.f,0.f,0.f,1.f,1.f,1.f};
+    if (relation==2) bone.rest[2]=5.f; // another bone of the same name
+    if (reduced) bone.rest[6]=bone.rest[7]=bone.rest[8]=1.f/4096.f;
+    bone.live=bone.rest;
+    bone.live[0]=2.f;bone.live[1]=-3.f;bone.live[2]=8.f;bone.live[3]=21.f;
+    if (relation>=0) for (auto& n:nodes) { n.parent=-2;n.hierarchy=-1; }
+    if (relation==0) bone.parent=layout.index[rig::Body]; // resolved later
+    if (relation==3) bone.hierarchy=fixtures::hierarchy+1;
+    if (relation==4) bone.parent=layout.index[rig::Head];
+    auto const live=bone.live;
+    auto& joints=map[fixtures::hierarchy];
+    std::vector<Name> names(nodes.size());
+    for (size_t i=0;i<nodes.size();++i) {
+        auto& n=nodes[i];
+        names[i]={n.name};
+        joints.push_back({&names[i],n.parent,n.hierarchy,&n.rest,&n.live});
+    }
+    joints[at].mRotationRelativeMode=BoneAnimationRelativeMode::Entity;
+    auto poses=std::make_shared<host::Poses>();
+    poses->actor=42;poses->dimension=3;poses->tick=8;
+    poses->current.set(slot(Bone::Body,Component::Rotation),{24.,0.,0.}); // a running lean
+    poses->previous=poses->current;
+    host::running=true;
+    host::frames[1].store(poses);
+    host::views.publish(1,{42,8,ModeSignal::Build,true,true,true,false});
+    {
+        Scope draw(&render,nullptr);
+        for (int pass=0;pass<3;++pass) { // the later passes refresh one edit
+            draw.apply(*component,joints);
+            assert(draw.edits.size()==1);
+            bool const attached=relation<2;
+            assert((draw.edits[0].capeIndex==int(at))==attached);
+            assert(bone.live[3]==21.f && bone.live[6]==live[6]);
+            for (int i=0;i<3;++i) assert(bone.live[i]==(attached?bone.rest[i]:live[i]));
+            assert(joints[at].mRotationRelativeMode==
+                   (attached?BoneAnimationRelativeMode::Parent:BoneAnimationRelativeMode::Entity));
+        }
+    }
+    assert(bone.live==live && joints[at].mRotationRelativeMode==BoneAnimationRelativeMode::Entity);
+    host::frames[1].store(nullptr);
+    host::views.reset();
+}
 } // namespace body
 } // namespace punchy_moves
 
 int main() {
     for (auto input:fixtures::skeletons()) punchy_moves::body::exercise(std::move(input));
+    for (auto const& input:fixtures::skeletons())
+        for (int relation:{-1,0,1,2,3,4}) for (bool reduced:{false,true}) {
+            // The fixture puts unused bones straight on the body (-1).
+            punchy_moves::body::cape(input,relation,reduced);
+        }
+    std::cout<<"PASS cape attachment with resolved and unresolved parents\n";
     std::cout<<"PASS 8 body rigs, render exclusions, ownership, nested refresh, face dispatch and restoration\n";
 }

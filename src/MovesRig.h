@@ -166,6 +166,17 @@ inline bool relative(Transform const& parentPose, Transform& world) {
     }
     return true;
 }
+// Bedrock can report every parent as unresolved (-2) when a player rig is
+// first evaluated. Accept the cape then only by its stock pivot behind the
+// neck. Scale is left out because a cloth mask may already have reduced it.
+inline bool capeOnBody(Node const& node,Layout const& layout,int hierarchy) {
+    if (!same(node.name,"cape") || layout.index[Body]<0) return false;
+    if (node.parent==layout.index[Body]) return true;
+    if (node.parent!=-2 || (node.hierarchy!=-1 && node.hierarchy!=hierarchy)) return false;
+    constexpr std::array<float,6> pivot{0,0,3,0,0,0};
+    for (size_t i=0;i<pivot.size();++i) if (!(std::abs(node.rest[i]-pivot[i])<=.002f)) return false;
+    return true;
+}
 // A cape mounted on the animated body inherits its displacement from that
 // bone. Keep the native flap angles and any zero-scale cloth mask intact.
 inline Raw pinCape(Raw live, Raw const& rest) {
