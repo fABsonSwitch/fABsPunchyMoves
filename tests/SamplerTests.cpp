@@ -50,11 +50,18 @@ static void curves() {
 static void ownership() {
     ViewTable<> views;
     assert(!views.query(0,100,20));
+    assert(!views.releasesBody(0,100,20));
     for(auto signal:{ModeSignal::Absent,ModeSignal::Build,ModeSignal::Combat,ModeSignal::Unknown}) {
+        views.publish(0,{100,20,signal,false,false,false,false});
+        assert(views.releasesBody(0,100,20)==(signal==ModeSignal::Absent || signal==ModeSignal::Build));
+        assert(!views.releasesBody(0,100,21) && !views.releasesBody(1,100,20));
+        assert(!views.releasesBody(0,101,20) && !views.releasesBody(4,100,20));
+        assert(!views.query(0,100,20));
         for(unsigned value=0;value<4;++value) {
             bool blocked=signal==ModeSignal::Combat || signal==ModeSignal::Unknown;
             views.publish(0,{100,20,signal,true,true,bool(value&1u),bool(value&2u)});
             assert(views.query(0,100,20)==(blocked?0u:value));
+            assert(!views.releasesBody(0,100,20));
             assert(!views.query(0,100,21) && !views.query(1,100,20) && !views.query(0,101,20));
         }
     }

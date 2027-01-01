@@ -679,6 +679,12 @@ extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_HideAvatarV1(
     bool hide=running && actor && camera::hideAvatar(slot,actor,tick);
     return hide?1u:0u;
 }
+extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_ReleaseBodyV1(
+    std::uint32_t slot, std::uint64_t actor, std::int32_t tick) noexcept {
+    if (slot>=frames.size() || !actor) return 0;
+    if (!running) return 1;
+    return views.releasesBody(slot,actor,tick) && !frames[slot].load() ? 1u : 0u;
+}
 extern "C" __declspec(dllexport) std::uint32_t PunchyMoves_ViewV1(std::uint32_t slot,std::uint64_t actor,int tick) noexcept {
     if (!running || slot>=frames.size()) return 0;
     auto result=views.query(slot,actor,tick);

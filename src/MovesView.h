@@ -32,6 +32,14 @@ public:
     void reset() noexcept {
         for (auto& snapshot : snapshots) snapshot.store(nullptr);
     }
+    // A missing pose can also mean "not drawn yet". Only hand back the
+    // body after this actor's update has explicitly switched Moves off.
+    bool releasesBody(std::uint32_t slot, std::uint64_t actor, std::int32_t tick) const noexcept {
+        if (!actor || slot>=Count) return false;
+        auto s=snapshots[slot].load();
+        return s && s->actor==actor && s->tick==tick && !s->enabled && !s->bodyApplied &&
+               (s->epic==ModeSignal::Absent || s->epic==ModeSignal::Build);
+    }
     std::uint32_t query(std::uint32_t slot, std::uint64_t actor, std::int32_t tick) const noexcept {
         if (slot>=Count) return 0;
         auto s=snapshots[slot].load();
