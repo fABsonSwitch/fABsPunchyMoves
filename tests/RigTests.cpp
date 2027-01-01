@@ -121,6 +121,9 @@ static void checkRig(Input const& input) {
     assert(!r::solve(input,23,Pose{},false).write.any());
 }
 int main() {
+    r::Raw cape{2,-3,8,21,6,4,0,0,0};
+    auto pinned=r::pinCape(cape,{0,0,3,0,0,0,1,1,1});
+    assert((pinned==r::Raw{0,0,3,21,6,4,0,0,0}));
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
 #endif

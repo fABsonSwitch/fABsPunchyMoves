@@ -123,7 +123,7 @@ std::shared_ptr<Frame> find(::Actor const* actor) {
     for (auto& slot:frames) {
         auto frame=slot.load();
         if (!frame || frame->token!=token(*actor)) continue;
-        if (!actor->isLocalPlayer() || int(actor->mTickCount)!=frame->tick ||
+        if (!actor->isLocalPlayer() || !currentFrame(int(actor->mTickCount),frame->tick) ||
             int(actor->getDimensionId())!=frame->dimension || !actor->hasRuntimeID() ||
             std::uint64_t(actor->getRuntimeID().rawID)!=frame->actor) return {};
         auto& p=static_cast<::LocalPlayer const&>(*actor);
@@ -382,7 +382,7 @@ void publish(unsigned slot,::LocalPlayer& player,Sample const& sample,
              movement::SwimHeightFrame const& swimming) {
     if (slot>=slots) return;
     std::lock_guard lock(control);
-    auto old=frames[slot].exchange(nullptr);
+    auto old=frames[slot].load();
     auto& s=states[slot];
     auto owner=authority(slot,sample.actor);
     if (!enabled || !activeWorld || !sample.actor || sample.foreign || sample.spectator ||
@@ -391,6 +391,7 @@ void publish(unsigned slot,::LocalPlayer& player,Sample const& sample,
         std::uint64_t(player.getRuntimeID().rawID)!=sample.actor ||
         int(player.mTickCount)!=sample.tick || int(player.getDimensionId())!=sample.dimension ||
         (owner&(combat|setup))) {
+        frames[slot].store(nullptr);
         s.suspend();
         return;
     }
@@ -412,7 +413,10 @@ void publish(unsigned slot,::LocalPlayer& player,Sample const& sample,
         s.release.reset();
     }
     if (desired!=view) options.setPlayerViewPerspective(desired);
-    if (!s.transition.active || options.getPlayerViewPerspective()!=1) return;
+    if (!s.transition.active || options.getPlayerViewPerspective()!=1) {
+        frames[slot].store(nullptr);
+        return;
+    }
     if (!aimAttempted && player.mClient.getHitDetectSystem()) {
         aimAttempted=true;
         aimHook=attachSelection(player.mClient);

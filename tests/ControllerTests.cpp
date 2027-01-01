@@ -753,6 +753,9 @@ int main() {
         baseline.hold={}; baseline.use={};
         Pose a,b;
         boosted.apply(a); baseline.apply(b);
+        CHECK(std::abs(b.get(Bone::Root,Component::Rotation)[0])<.001);
+        CHECK(std::abs(b.get(Bone::Root,Component::Rotation)[2]-g.bank)<.001);
+        CHECK(b.get(Bone::Head,Component::Rotation)[0]<-60.);
         CHECK(a.value!=b.value);
         for(auto bone:{Bone::Root,Bone::Body,Bone::RightLeg,Bone::LeftLeg,Bone::LeftItem})
             for(auto c:{Component::Position,Component::Rotation,Component::Scale})

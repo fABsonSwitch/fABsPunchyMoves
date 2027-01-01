@@ -136,6 +136,33 @@ struct Edit {
     // rig solves a local head under the torso, including inverse body turn.
     // Keep both in the same space just for this draw and its nested passes.
     bool restoreEntityHead{},delegated{},hideRoot{};
+    int capeIndex{-1};
+    Raw capeBefore{},capePinned{};
+    bool capeEntity{};
+    void pinCape(Bones& bones) {
+        if (!pose.write[rig::Body]) return;
+        if (capeIndex<0) {
+            for (size_t i=0;i<bones.size();++i) {
+                auto& b=bones[i];
+                if (int(b.mParentBoneIndex)==pose.layout.index[rig::Body] &&
+                    rig::same(b.mName->getString(),"cape")) {
+                    capeIndex=int(i);
+                    capeBefore=get(*b.mTransform);
+                    break;
+                }
+            }
+        }
+        if (capeIndex<0) return;
+        auto& b=bones[size_t(capeIndex)];
+        auto live=get(*b.mTransform);
+        for(int i=0;i<3;++i) if(live[i]!=capePinned[i])capeBefore[i]=live[i];
+        capePinned=rig::pinCape(live,get(*b.mDefaultTransform));
+        if (b.mRotationRelativeMode==BoneAnimationRelativeMode::Entity) {
+            b.mRotationRelativeMode=BoneAnimationRelativeMode::Parent;
+            capeEntity=true;
+        }
+        put(*b.mTransform,capePinned);
+    }
     void inheritHead(size_t index,Bones::value_type& bone) {
         if (index!=rig::Head) return;
         auto& mode=bone.mRotationRelativeMode;
@@ -146,6 +173,7 @@ struct Edit {
     }
     void refresh(Bones& bones) {
         if (bones.size()!=count) return;
+        pinCape(bones);
         for (size_t i=0;i<rig::Count;++i) if (pose.write[i]) {
             auto& b=bones[size_t(pose.layout.index[i])];
             if (!rig::same(b.mName->getString(),rig::names[i])) continue;
@@ -172,6 +200,14 @@ struct Edit {
         auto* joints=reacquire();
         if (!joints) return;
         auto& current=*joints;
+        if (capeIndex>=0 && rig::same(current[size_t(capeIndex)].mName->getString(),"cape")) {
+            auto& b=current[size_t(capeIndex)];
+            auto live=get(*b.mTransform);
+            for(int i=0;i<3;++i) if(live[i]==capePinned[i])live[i]=capeBefore[i];
+            put(*b.mTransform,live);
+            if(capeEntity && b.mRotationRelativeMode==BoneAnimationRelativeMode::Parent)
+                b.mRotationRelativeMode=BoneAnimationRelativeMode::Entity;
+        }
         for (size_t i=0;i<rig::Count;++i) if (pose.write[i]) {
             auto& b=current[size_t(pose.layout.index[i])];
             if (!rig::same(b.mName->getString(),rig::names[i])) continue;
@@ -339,6 +375,7 @@ struct Scope {
         if (!ctx) directContext=render;
         auto& edit=edits.back();
         edit.delegated=delegated; edit.hideRoot=hideRoot;
+        edit.pinCape(bones);
         for (size_t i=0;i<rig::Count;++i) if (result.write[i]) {
             auto index=size_t(result.layout.index[i]);
             edit.saved[i]=nodes[index].live;

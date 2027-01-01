@@ -166,6 +166,12 @@ inline bool relative(Transform const& parentPose, Transform& world) {
     }
     return true;
 }
+// A cape mounted on the animated body inherits its displacement from that
+// bone. Keep the native flap angles and any zero-scale cloth mask intact.
+inline Raw pinCape(Raw live, Raw const& rest) {
+    for (int axis=0;axis<3;++axis) live[axis]=rest[axis];
+    return live;
+}
 inline bool has(Pose const& p,Part part) {
     auto k=size_t(part)*3;
     return p.authored[k] || p.authored[k+1] || p.authored[k+2];

@@ -20,6 +20,11 @@ inline float smooth(float t,float start=0.f) {
 inline float response(float speed,float dt) {
     return 1.f-std::exp(-std::max(.1f,speed)*std::clamp(dt,0.f,.1f));
 }
+// A render can land between the player tick and publication of its camera.
+// Reuse the last complete lens for that tick only. View rotation stays live.
+inline bool currentFrame(int now,int published) {
+    return now==published || static_cast<long long>(now)-published==1;
+}
 struct Lens {
     float x{},y{},depth{},fov{70};
 };
@@ -329,8 +334,9 @@ struct State {
             context.update(p,settings,sample,dt,fence,sight,spearUntil && now<*spearUntil);
             goal=context.compose(config);
         }
-        auto current=(!initialized || moving)?goal:mix(output.current,goal,response(12,dt));
-        current.fov=goal.fov;
+        // Each context already follows the response specified in the pack.
+        // Filtering its result again delays the shoulder behind the zoom.
+        auto current=goal;
         float fraction=recover(initialized?output.fraction:1.f,clearance(eye,axes,current,trace),dt);
         output={initialized?output.current:current,current,
                 initialized?std::min(output.fraction,fraction):fraction,fraction,moving};

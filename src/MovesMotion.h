@@ -644,7 +644,16 @@ struct Glide {
     }
 
     void apply(Pose& p) const {
-        if (rotate.clip) add(p,rotate.pose(),rotate.weight());
+        if (rotate.clip) {
+            auto layer=rotate.pose();
+            // Bedrock's actor renderer already pitches the entire gliding
+            // player and its elytra. Remove only the Java upright-to-flight
+            // basis from the rotate track. Keep its neck pose and any roll.
+            auto i=slot(Bone::Root,Component::Rotation);
+            if (layer.authored[i] && rotate.clip->id=="legacy_review_elytra_rotate")
+                layer.value[i][0]-=90.;
+            add(p,layer,rotate.weight());
+        }
         auto a=hold.weight(),b=use.weight();
         if (std::max(a,b)>.0001) {
             auto rocket=a>.0001?hold.pose():use.pose();

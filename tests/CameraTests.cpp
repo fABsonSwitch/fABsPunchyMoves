@@ -346,6 +346,10 @@ static void contexts(d::Profiles const& p) {
 }
 
 int main(int argc,char** argv) {
+    CHECK(d::currentFrame(200,200));
+    CHECK(d::currentFrame(201,200));
+    CHECK(!d::currentFrame(202,200));
+    CHECK(!d::currentFrame(199,200));
     rangedTiming();
     transitions();
     geometry();

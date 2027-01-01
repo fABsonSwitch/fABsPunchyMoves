@@ -31,6 +31,8 @@ bool applied(unsigned slot,std::uint64_t actor,int tick) {
 bool hideAvatar(unsigned,std::uint64_t,int) { return hidden; }
 }
 namespace body {
+// No external animation provider is loaded in the standalone body fixture.
+bool parkour(Frame const&, std::span<rig::Node const>, rig::Result&) noexcept { return false; }
 using Raw=rig::Raw;
 using SkeletalHierarchyIndex=int;
 struct Name {
