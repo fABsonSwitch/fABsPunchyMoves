@@ -383,6 +383,7 @@ class Controller {
         current=exclusive?items.traversal(b,s,last,status,base):items.tick(b,s,last,status,base,first || changed,
                         driver.mode==Mode::Sit || driver.mode==Mode::Ride);
         driver.cart.protect(base,current);
+        current.crawlContact=driver.mode==Mode::Crawl ? 1. : 0.;
         greeting.start=greeting.finish;
         greeting.finish=items.greetings.greetingClock(current);
         if (first) greeting.start=greeting.finish;

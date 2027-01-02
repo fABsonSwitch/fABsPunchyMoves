@@ -57,7 +57,7 @@ struct Pose {
     std::array<Vector, slots> value{};
     std::bitset<slots> authored{};
     HeadAim aim;
-    double cartGrip{};
+    double cartGrip{},crawlContact{};
     Pose() {
         for (size_t i = 2; i < slots; i += 3) value[i] = {1, 1, 1};
     }
@@ -167,6 +167,7 @@ inline Pose mix(Pose const& a, Pose const& b, double weight) {
     if (weight >= 1) return b;
     Pose p;
     p.authored = a.authored | b.authored;
+    p.crawlContact=std::lerp(a.crawlContact,b.crawlContact,weight);
     p.aim={std::lerp(a.aim.look,b.aim.look,weight),std::lerp(a.aim.scope,b.aim.scope,weight),
            std::lerp(a.aim.wings,b.aim.wings,weight)};
     for (size_t i = 0; i < slots; ++i)

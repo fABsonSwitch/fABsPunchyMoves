@@ -294,6 +294,59 @@ int main() {
         }
     }
 
+    // Exercise both glove corners and the hinge through a complete cycle.
+    // Solved transforms are in model pixels, Y down from the standing neck.
+    {
+        using namespace movement;
+        Rules rules(bundle);
+        Controller controller;
+        Sample input;
+        input.crawling=true;
+        CHECK(controller.pose(bundle,input,1.f).crawlContact==1.);
+        input.crawling=false;
+        ++input.tick;
+        CHECK(controller.pose(bundle,input,.5f).crawlContact==.5);
+        CHECK(controller.pose(bundle,input,1.f).crawlContact==0.);
+        for(auto direction:{"forward","backward","left","right"}) {
+            auto rule=rules.direction(true,direction);
+            auto clip=rules.lookup(rule,"clip");
+            CHECK(clip);
+            for(int i=0;i<360;++i) {
+                bool reverse=rule->value("reverse",false);
+                auto pose=frame(clip,i*length(*clip)/360.,reverse);
+                if(auto extra=rules.lookup(rule,"add"))
+                    add(pose,frame(extra,i*length(*extra)/360.,reverse));
+                crawlRoot(pose,*clip);
+                for(auto const& model:inputs) {
+                    pose.crawlContact=0.;
+                    auto original=r::solve(model,fixtures::hierarchy,pose,false);
+                    pose.crawlContact=1.;
+                    auto solved=r::solve(model,fixtures::hierarchy,pose,false);
+                    CHECK(solved.write==original.write && solved.write[r::Root]);
+                    bool hinged=solved.layout.kind==r::Kind::Epic;
+                    auto node=[&](r::Part j) {
+                        return r::read(solved.write[j]?solved.target[j]:model[solved.layout.index[j]].rest);
+                    };
+                    for (size_t j=0;j<r::Count;++j)
+                        if(j!=r::RightArm && j!=r::LeftArm) CHECK(solved.target[j]==original.target[j]);
+                    auto chest=r::chain(r::chain(node(r::Root),node(r::Waist)),node(r::Body));
+                    for(auto part:{r::RightArm,r::LeftArm}) {
+                        auto arm=r::chain(chest,node(part));
+                        bool left=part==r::LeftArm;
+                        for(int k=0;k<3;++k) CHECK(solved.target[part][k]==original.target[part][k]);
+                        if(hinged) arm=r::chain(arm,node(left?r::LeftForearm:r::RightForearm));
+                        double pad=hinged?.30:.1;
+                        double center=hinged?0.:left?1.:-1.;
+                        for(double x:{center-2.-pad,center+2.+pad})
+                            for(double y:{(hinged?0.:5.)-pad,(hinged?5.49683:10.)+pad})
+                                for(double z:{-2.-pad,2.+pad})
+                                    CHECK(r::chain(arm,r::Transform{{x,y,z}}).pos[1]<24.);
+                    }
+                }
+            }
+        }
+    }
+
     {
         // A render can end at the very start of a tick. It still counts
         // for handoff, and a repeat callback cannot replace that receipt.

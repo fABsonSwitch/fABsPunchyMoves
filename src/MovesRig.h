@@ -221,6 +221,38 @@ inline Result solveRecorded(std::span<Node const> input,int hierarchy,Recorded c
 }
 
 
+// Dry crawls use a rotated root and the original Java neck height. Keep
+// both shoulders there. Rotate only the arm that would cross the floor,
+// taking the wrist and any held item with it. Model Y increases downwards.
+inline void supportPalm(Transform const& neck,Transform& arm,Kind kind,bool left,double blend) {
+    auto world=chain(neck,arm);
+    auto axis=rotation::transform(world.rot,{0.,1.,0.});
+    double horizontal=std::hypot(axis[0],axis[2]);
+    if (horizontal<1.e-5) return;
+    double fx=axis[0]/horizontal, fz=axis[2]/horizontal;
+    // The stock palm sits one pixel outboard. The hinged rig centres
+    // its forearm at 4.8 px, followed by 5.49683 px to the fingertip.
+    bool hinged=kind==Kind::Epic;
+    double pad=hinged?.30:.10;
+    double centre=hinged?0.:(left?1.:-1.);
+    double top=(hinged?4.8:5.)-pad, bottom=(hinged?10.29683:10.)+pad;
+    double limit=24.-world.pos[1]-.025;
+    double angle=0.;
+    for (double y : {top,bottom}) for (double x : {centre-2.-pad,centre+2.+pad}) for (double z : {-2.-pad,2.+pad}) {
+        auto v=rotation::transform(world.rot,{x*world.scale[0],y*world.scale[1],z*world.scale[2]});
+        if (v[1]<=limit) continue;
+        double reach=fx*v[0]+fz*v[2];
+        if (reach<=0.) continue;
+        double tilt=std::atan2(v[1],reach)-std::asin(std::clamp(limit/std::hypot(v[1],reach),-1.,1.));
+        angle=std::max(angle,tilt);
+    }
+    if (angle<=0.) return;
+    // Bound nonstandard packs and fade through interpolated pose changes.
+    double half=.5*std::min(angle,std::numbers::pi/4.)*blend;
+    rotation::Q lift{std::cos(half),fz*std::sin(half),0.,-fx*std::sin(half)};
+    arm.rot=rotation::multiply(rotation::inverse(neck.rot),rotation::multiply(lift,world.rot));
+}
+
 // Java's skinned body, head and arms are siblings. Bedrock nests head
 // and arms under body. Solve for the local pose exactly once to avoid
 // inheriting the torso motion twice. All calculations use model pixels.
@@ -278,6 +310,10 @@ inline Result solveHands(std::span<Node const> input,int hierarchy,Pose const& p
                 for (size_t k=0;k<3;++k) local[k]*=target.scale[k];
                 auto delta=rotation::transform(target.rot,local);
                 for (size_t k=0;k<3;++k) target.pos[k]+=pose.cartGrip*(shift[k]+delta[k]);
+            }
+            if (p!=Head && pose.crawlContact>0. && r.write[Root]) {
+                auto neck=chain(chain(read(r.target[Root]),rest(Waist)),rest(Body));
+                supportPalm(neck,target,layout.kind,p==LeftArm,pose.crawlContact);
             }
             if (!relative(upperPose,target)) return {};
             write(p,target);

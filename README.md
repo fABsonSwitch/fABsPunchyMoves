@@ -4,9 +4,11 @@
 
 See your character run, jump, turn and land in third person. Use the shoulder camera to adjust your view or open the emote wheel to wave and dance. The preview includes the Fluid & Foolish 1.0.2 animation set adapted for Punchy! Moves 1.1+d.
 
-**Newest preview** · [v0.2.0-beta.5](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/tag/v0.2.0-beta.5) · [Windows client](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/download/v0.2.0-beta.5/fABsPunchyMoves-0.2.0-beta.5-client.zip) · [SHA-256](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/download/v0.2.0-beta.5/fABsPunchyMoves-0.2.0-beta.5-client.zip.sha256)
+**Newest preview** · [v0.2.0-beta.6](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/tag/v0.2.0-beta.6) · [Windows client](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/download/v0.2.0-beta.6/fABsPunchyMoves-0.2.0-beta.6-client.zip) · [SHA-256](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/download/v0.2.0-beta.6/fABsPunchyMoves-0.2.0-beta.6-client.zip.sha256)
 
 **Stable release** · None yet.
+
+**New in beta 6** · When crawling on dry ground, your character adjusts each arm to keep the hand above the floor. This also helps keep ParCool’s Traceur’s Gloves visible under trapdoors. ParCool is optional.
 
 Switching between two crossbows no longer tells the animation controller to play a shot when you put away a loaded one. Switching bows, spears or tridents also clears the previous slot’s draw time. In local play with Punchy! v0.2.0-beta.6, the loaded arrow and rocket stayed in their own hotbar slots. Switching to an empty crossbow lowered it. Switching back let us fire the arrow at a target.
 
