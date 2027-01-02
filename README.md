@@ -8,7 +8,7 @@ See your character run, jump, turn and land in third person. Use the shoulder ca
 
 **Stable release** · None yet.
 
-Switching between two crossbows no longer tells the animation controller to play a shot when you put away a loaded one. Switching bows, spears or tridents also clears the previous slot’s draw time. Loaded swaps still need an in-game check.
+Switching between two crossbows no longer tells the animation controller to play a shot when you put away a loaded one. Switching bows, spears or tridents also clears the previous slot’s draw time. In local play with Punchy! v0.2.0-beta.6, the loaded arrow and rocket stayed in their own hotbar slots. Switching to an empty crossbow lowered it. Switching back let us fire the arrow at a target.
 
 ## Install the preview
 
