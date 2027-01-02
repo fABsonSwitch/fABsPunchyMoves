@@ -4,9 +4,13 @@
 
 See your character run, jump, turn and land in third person. Use the shoulder camera to adjust your view or open the emote wheel to wave and dance. The preview includes the Fluid & Foolish 1.0.2 animation set adapted for Punchy! Moves 1.1+d.
 
-**Newest preview** · [v0.2.0-beta.6](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/tag/v0.2.0-beta.6) · [Windows client](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/download/v0.2.0-beta.6/fABsPunchyMoves-0.2.0-beta.6-client.zip) · [SHA-256](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/download/v0.2.0-beta.6/fABsPunchyMoves-0.2.0-beta.6-client.zip.sha256)
+**Newest preview** · [v0.2.0-beta.7](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/tag/v0.2.0-beta.7) · [Windows client](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/download/v0.2.0-beta.7/fABsPunchyMoves-0.2.0-beta.7-client.zip) · [SHA-256](https://github.com/fABsonSwitch/fABsPunchyMoves/releases/download/v0.2.0-beta.7/fABsPunchyMoves-0.2.0-beta.7-client.zip.sha256)
 
 **Stable release** · None yet.
+
+**New in beta 7** · When you equip a TaCZ gun, Moves leaves the third-person pose to TaCZ. Your character keeps both arms raised when firing. Switch to another item to resume normal animations. TaCZ is optional.
+
+In a local test with Epic Fight 1.0.3 and TaCZ 1.2.0-beta.3, switching directly from a sword attack to a pistol could leave the supporting hand off the grip. Selecting an empty slot before the pistol restored the grip. The prone pose could also twist sideways. Both issues also occurred with Moves removed.
 
 **New in beta 6** · When crawling on dry ground, your character adjusts each arm to keep the hand above the floor. This also helps keep ParCool’s Traceur’s Gloves visible under trapdoors. ParCool is optional.
 

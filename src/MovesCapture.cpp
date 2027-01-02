@@ -324,6 +324,9 @@ void capturePosture(Avatar& p,Sample& s) {
 template<class Avatar>
 bool captureEquipment(Avatar& p,Sample& s,Bundle const& bundle,bool epic) {
     auto const& main=p.getCarriedItem();
+    // TaCZ animates the player and both hands, including its prone stance.
+    // Match only the equipped item so carrying ammo or parts changes nothing.
+    s.foreign=!main.isNull() && main.getTypeName()=="tacz:modern_kinetic_gun";
     s.mainRocket=!main.isNull() && events::group(main.getTypeName())=="FIREWORK";
     auto const& off=p.getOffhandSlot();
     s.equipment.main=token(main);s.equipment.off=token(off);

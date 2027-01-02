@@ -213,7 +213,7 @@ struct SeenPlayers {
                 entry.cue=entry.received={};
             }
             auto s=observe(entry.motion);
-            if (s.actor!=actor || s.tick!=animationTick || s.dimension!=dimension || s.spectator) return;
+            if (s.actor!=actor || s.tick!=animationTick || s.dimension!=dimension || s.spectator || s.foreign) return;
             entry.received=time.action(actor,s.item);
             auto event=s.left || s.shield?Poses::Cue{}:entry.received;
             if (event.kind==3 && s.group!="BOW") event={};
@@ -579,7 +579,8 @@ void advance(LocalPlayer& player) {
     } else peers[slot].reset();
 
     auto s=capture(player,*pack,mode==ModeSignal::Build || mode==ModeSignal::Combat);
-    // An accepted Epic Fight emote claims the body without switching cameras.
+    // Leave the shoulder camera independent of third-party body ownership.
+    usable=usable && !s.foreign;
     auto updateCamera=[&](movement::SwimHeightFrame const& swimming) {
         s.foreign=!available;
         camera::publish(slot,player,s,preview.value_or(cfg->camera),mode,focus || preview.has_value(),swimming);

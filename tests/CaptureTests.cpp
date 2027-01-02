@@ -221,8 +221,18 @@ int main(){
         for (auto id:{"epicfight:bokken","epicfight:copper_spear","other:iron_greatsword",
                       "epicfight:iron_tachi_alt","epicfight:iron_sword"}) assert(family(id,true).group.empty());
         assert(family("minecraft:iron_spear",true).group=="SPEAR");
+        assert(family("tacz:modern_kinetic_gun",false).foreign);
+        assert(family("tacz:modern_kinetic_gun",true).foreign);
+        for (auto id:{"tacz:attachment","tacz:ammo","other:modern_kinetic_gun","minecraft:bow"})
+            assert(!family(id,true).foreign);
         LocalPlayer avatar;
+        avatar.primary={"tacz:modern_kinetic_gun",nullptr,44};
+        assert(capture(avatar,pack,true).foreign);
+        avatar.primary={"parcool:grappling_hook",nullptr,46};
+        ++avatar.mTickCount;
+        assert(!capture(avatar,pack,true).foreign);
         avatar.primary={"epicfight:diamond_dagger",nullptr,45};
+        assert(!capture(avatar,pack,true).foreign);
         assert(capture(avatar,pack,true).group=="SWORD");
         assert(capture(avatar,pack).group.empty());
         auto id="epicfight:iron_greatsword";
